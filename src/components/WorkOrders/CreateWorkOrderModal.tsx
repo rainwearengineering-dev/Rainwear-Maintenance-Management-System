@@ -411,10 +411,6 @@ export const CreateWorkOrderModal: React.FC<CreateWorkOrderModalProps> = ({
         totalCost: totalMaterialsCost,
         amcContractId: selectedEq?.amcContractId || workOrderToEdit.amcContractId
       });
-
-      if (targetStatus === 'scheduled' && workOrderToEdit.status === 'draft') {
-        updateWorkOrderStatus(workOrderToEdit.id, 'scheduled');
-      }
     } else {
       // Create new work order
       createWorkOrder({

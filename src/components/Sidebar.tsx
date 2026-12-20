@@ -66,6 +66,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     resetToSampleData,
     currentUser,
     userProfile,
+    isFirebaseSignedIn,
     isCloudConnected
   } = useMaintenance();
 
@@ -205,10 +206,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-white truncate">Admin Mode</span>
-                <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-semibold">ALL ACCESS</span>
+                <span className="text-xs font-bold text-white truncate">
+                  {isFirebaseSignedIn ? (userProfile?.displayName || currentUser?.displayName || 'Connected User') : 'Local Mode'}
+                </span>
+                <span className={`text-[9px] px-1.5 py-0.2 rounded border font-semibold ${
+                  isFirebaseSignedIn && isCloudConnected
+                    ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
+                    : 'bg-amber-950 text-amber-400 border-amber-800'
+                }`}>
+                  {isFirebaseSignedIn && isCloudConnected ? 'CLOUD' : 'LOCAL'}
+                </span>
               </div>
-              <p className="text-[10px] text-slate-400 truncate">nipuna@rainwear.lk</p>
+              <p className="text-[10px] text-slate-400 truncate">
+                {isFirebaseSignedIn ? (userProfile?.email || currentUser?.email || '') : 'Click to link Firebase DB'}
+              </p>
             </div>
           </button>
 

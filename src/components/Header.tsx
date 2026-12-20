@@ -55,7 +55,9 @@ export const Header: React.FC<HeaderProps> = ({
     syncOfflineQueue,
     resetToSampleData,
     currentUser,
-    userProfile
+    userProfile,
+    isFirebaseSignedIn,
+    isCloudConnected
   } = useMaintenance();
 
   const [showNotifMenu, setShowNotifMenu] = useState(false);
@@ -229,27 +231,39 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
 
-          {/* Admin Mode Badge with Full Privileges */}
-          <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-lg text-xs font-bold shadow-xs">
-            <span className="w-2 h-2 rounded-full bg-emerald-600" />
-            <span>Admin Mode</span>
-            <span className="hidden sm:inline text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded uppercase">
-              Full Access
+          {/* Cloud / Role Badge */}
+          <div className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold shadow-xs border ${
+            isFirebaseSignedIn && isCloudConnected
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+              : 'bg-amber-50 border-amber-300 text-amber-800'
+          }`}>
+            <span className={`w-2 h-2 rounded-full ${isFirebaseSignedIn && isCloudConnected ? 'bg-emerald-600' : 'bg-amber-500'}`} />
+            <span>{isFirebaseSignedIn && isCloudConnected ? 'Cloud Live' : 'Local Mode'}</span>
+            <span className={`hidden sm:inline text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
+              isFirebaseSignedIn && isCloudConnected
+                ? 'text-emerald-700 bg-emerald-100'
+                : 'text-amber-700 bg-amber-100'
+            }`}>
+              {currentRole}
             </span>
           </div>
 
-          {/* Administrator Profile Button */}
+          {/* Account Profile Button */}
           <button
             onClick={() => setShowProfileModal(true)}
             className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium shadow-xs transition-colors cursor-pointer"
-            title="Administrator Mode • Full System Authority"
+            title={isFirebaseSignedIn ? 'Connected Firebase Account & Sync' : 'Sign in to link Firebase Database'}
           >
             <div className="w-6 h-6 rounded bg-emerald-500 text-white flex items-center justify-center text-xs font-bold shadow-xs">
-              A
+              {(userProfile?.displayName || currentUser?.displayName || 'U').charAt(0).toUpperCase()}
             </div>
             <div className="hidden md:flex flex-col text-left leading-none">
-              <span className="font-bold text-white text-[11px]">Nipuna (Admin)</span>
-              <span className="text-[10px] text-slate-300">nipuna@rainwear.lk</span>
+              <span className="font-bold text-white text-[11px] max-w-[120px] truncate">
+                {isFirebaseSignedIn ? (userProfile?.displayName || currentUser?.displayName || 'Connected') : 'Sign In'}
+              </span>
+              <span className="text-[10px] text-slate-300 max-w-[140px] truncate">
+                {isFirebaseSignedIn ? (userProfile?.email || currentUser?.email || '') : 'Link Firebase DB'}
+              </span>
             </div>
           </button>
         </div>

@@ -380,7 +380,8 @@ service cloud.firestore {
       allow create: if isValidId(workOrderId) && isTechnicianOrAbove() && isValidWorkOrder(incoming())
         && incoming().id == workOrderId;
       allow update: if isValidId(workOrderId) && isTechnicianOrAbove() && isValidWorkOrder(incoming())
-        && incoming().id == existing().id;
+        && incoming().id == workOrderId
+        && (!('id' in existing()) || incoming().id == existing().id);
       allow delete: if isValidId(workOrderId) && isManagerOrAdmin();
     }
 

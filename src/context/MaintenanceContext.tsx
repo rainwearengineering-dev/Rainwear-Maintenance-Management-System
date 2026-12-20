@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   collection,
   doc,
@@ -18,10 +18,13 @@ import {
 import {
   db,
   auth,
+  googleProvider,
   microsoftProvider,
   testConnection,
   logFirestoreWarning,
   cleanFirestoreData,
+  sanitizeDocForFirestore,
+  sanitizeDocId,
   OperationType
 } from '../firebase';
 import {
@@ -86,9 +89,15 @@ interface MaintenanceContextType {
   // Centralized Database & Auth
   currentUser: User | null;
   isAuthReady: boolean;
+  isFirebaseSignedIn: boolean;
   isCloudConnected: boolean;
+  cloudError: string | null;
+  isSyncingCloud: boolean;
+  pendingLocalCount: number;
+  loginWithGoogle: () => Promise<void>;
   loginWithMicrosoft: (role?: UserRole) => Promise<void>;
   loginWithMicrosoftAccount: (email: string, displayName: string, role?: UserRole, department?: string) => Promise<void>;
+  dismissPendingLocalUpload: () => void;
   logout: () => Promise<void>;
 
   // Data Collections
@@ -295,8 +304,15 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const [currentUser, setCurrentUser] = useState<User>(() => SYSTEM_ADMIN_USER);
   const [isFirebaseSignedIn, setIsFirebaseSignedIn] = useState<boolean>(false);
-  const [isAuthReady, setIsAuthReady] = useState<boolean>(true);
+  const [isCloudProfileReady, setIsCloudProfileReady] = useState<boolean>(false);
+  const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
   const [isCloudConnected, setIsCloudConnected] = useState<boolean>(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
+  const [pendingLocalCount, setPendingLocalCount] = useState<number>(0);
+  const [cloudEmptyHold, setCloudEmptyHold] = useState<boolean>(false);
+  const cloudEmptyHoldRef = useRef<boolean>(false);
+  cloudEmptyHoldRef.current = cloudEmptyHold;
 
   const [currentRole, setCurrentRoleState] = useState<UserRole>(() => {
     return loadStorage<UserRole>(STORAGE_KEYS.ROLE, 'admin');
@@ -372,7 +388,7 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     };
   }, []);
 
-  const canWriteCloud = isOnline && isFirebaseSignedIn && Boolean(auth.currentUser);
+  const canWriteCloud = isOnline && isFirebaseSignedIn && isCloudProfileReady && Boolean(auth.currentUser);
 
   // Firebase Auth Listener
   useEffect(() => {
@@ -380,7 +396,9 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setIsAuthReady(true);
       if (user) {
         setIsFirebaseSignedIn(true);
+        setIsCloudProfileReady(false);
         setCurrentUser(user);
+        setCloudError(null);
         testConnection();
 
         const safeUid = user.uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -400,6 +418,10 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
               lastLogin: new Date().toISOString(),
               permissions: getRolePermissions(resolvedRole)
             };
+            // Ensure Firestore user doc actually carries a valid role for security rules
+            if (!remoteData.role) {
+              await setDoc(userRef, cleanFirestoreData(activeProfile), { merge: true });
+            }
             setUserProfile(activeProfile);
             setCurrentRoleState(resolvedRole);
             saveStorage(STORAGE_KEYS.USER_SESSION, activeProfile);
@@ -414,7 +436,7 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
               employeeId: safeUid.slice(0, 8).toUpperCase(),
               isActive: true,
               lastLogin: new Date().toISOString(),
-              provider: user.providerData?.[0]?.providerId || 'firebase',
+              provider: user.providerData?.[0]?.providerId || 'google.com',
               permissions: getRolePermissions('manager')
             };
             await setDoc(userRef, cleanFirestoreData(activeProfile));
@@ -423,13 +445,20 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
             saveStorage(STORAGE_KEYS.USER_SESSION, activeProfile);
             saveStorage(STORAGE_KEYS.ROLE, 'manager');
           }
+          setIsCloudProfileReady(true);
           setIsCloudConnected(true);
         } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          setIsCloudProfileReady(false);
+          setCloudError(`Cloud profile sync failed: ${message}`);
           logFirestoreWarning(err, OperationType.GET, `users/${safeUid}`);
         }
       } else {
         setIsFirebaseSignedIn(false);
+        setIsCloudProfileReady(false);
         setIsCloudConnected(false);
+        setCloudEmptyHold(false);
+        setPendingLocalCount(0);
         setCurrentUser(SYSTEM_ADMIN_USER);
         const savedProfile = loadStorage<UserProfile | null>(STORAGE_KEYS.USER_SESSION, null);
         setUserProfile(savedProfile || SYSTEM_ADMIN_PROFILE);
@@ -441,27 +470,87 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     return () => unsubscribe();
   }, []);
 
+  // Snapshot refs so listeners can safely avoid wiping unsynced local records
+  const localDataCountRef = useRef(0);
+  localDataCountRef.current =
+    workOrders.length +
+    equipment.length +
+    pmSchedules.length +
+    amcContracts.length +
+    requests.length +
+    spareParts.length +
+    tools.length +
+    technicians.length;
+
   // Real-Time Firestore Listeners when Firebase signed in
   useEffect(() => {
     if (!isFirebaseSignedIn) return;
     let isMounted = true;
     const unsubs: (() => void)[] = [];
+    const seenPrimary = { workOrders: false, equipment: false, pmSchedules: false };
+    const countsPrimary = { workOrders: 0, equipment: 0, pmSchedules: 0 };
+
+    const handleSnapshotError = (path: string) => (error: unknown) => {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (msg.toLowerCase().includes('quota exceeded')) {
+        setCloudError('Firestore free-tier daily quota exceeded. Quota resets at midnight Pacific.');
+      } else {
+        setCloudError(`Unable to sync ${path}: ${msg}`);
+      }
+      logFirestoreWarning(error, OperationType.LIST, path);
+    };
+
+    const evaluatePrimaryHold = () => {
+      if (!seenPrimary.workOrders || !seenPrimary.equipment || !seenPrimary.pmSchedules) return;
+      const totalCloud = countsPrimary.workOrders + countsPrimary.equipment + countsPrimary.pmSchedules;
+      if (totalCloud === 0 && localDataCountRef.current > 0) {
+        setCloudEmptyHold(true);
+        setPendingLocalCount(localDataCountRef.current);
+      } else if (totalCloud > 0) {
+        setCloudEmptyHold(false);
+        setPendingLocalCount(0);
+        if (countsPrimary.workOrders === 0) setWorkOrders([]);
+        if (countsPrimary.equipment === 0) setEquipment([]);
+        if (countsPrimary.pmSchedules === 0) setPmSchedules([]);
+      }
+    };
 
     unsubs.push(onSnapshot(collection(db, 'workOrders'), (snapshot) => {
       if (!isMounted) return;
       setIsCloudConnected(true);
+      setCloudError(null);
       const list: WorkOrder[] = [];
       snapshot.forEach(d => list.push(d.data() as WorkOrder));
       list.sort((a, b) => (b.id > a.id ? 1 : -1));
-      setWorkOrders(list);
-    }, (error) => logFirestoreWarning(error, OperationType.LIST, 'workOrders')));
+      seenPrimary.workOrders = true;
+      countsPrimary.workOrders = list.length;
+      if (list.length > 0) {
+        setCloudEmptyHold(false);
+        setPendingLocalCount(0);
+        setWorkOrders(list);
+      } else if (!cloudEmptyHoldRef.current && (countsPrimary.equipment > 0 || countsPrimary.pmSchedules > 0 || localDataCountRef.current === 0)) {
+        setWorkOrders([]);
+      } else {
+        evaluatePrimaryHold();
+      }
+    }, handleSnapshotError('workOrders')));
 
     unsubs.push(onSnapshot(collection(db, 'equipment'), (snapshot) => {
       if (!isMounted) return;
       const list: Equipment[] = [];
       snapshot.forEach(d => list.push(d.data() as Equipment));
-      setEquipment(list);
-    }, (error) => logFirestoreWarning(error, OperationType.LIST, 'equipment')));
+      seenPrimary.equipment = true;
+      countsPrimary.equipment = list.length;
+      if (list.length > 0) {
+        setCloudEmptyHold(false);
+        setPendingLocalCount(0);
+        setEquipment(list);
+      } else if (!cloudEmptyHoldRef.current && (countsPrimary.workOrders > 0 || countsPrimary.pmSchedules > 0 || localDataCountRef.current === 0)) {
+        setEquipment([]);
+      } else {
+        evaluatePrimaryHold();
+      }
+    }, handleSnapshotError('equipment')));
 
     unsubs.push(onSnapshot(collection(db, 'pmSchedules'), (snapshot) => {
       if (!isMounted) return;
@@ -474,50 +563,60 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
         list.push({ ...raw, code: normalizedCode, frequency: normalizeLegacyFrequency(raw.frequency) });
       });
       list.sort(comparePMSchedulesAscending);
-      setPmSchedules(list);
-    }, (error) => logFirestoreWarning(error, OperationType.LIST, 'pmSchedules')));
+      seenPrimary.pmSchedules = true;
+      countsPrimary.pmSchedules = list.length;
+      if (list.length > 0) {
+        setCloudEmptyHold(false);
+        setPendingLocalCount(0);
+        setPmSchedules(list);
+      } else if (!cloudEmptyHoldRef.current && (countsPrimary.workOrders > 0 || countsPrimary.equipment > 0 || localDataCountRef.current === 0)) {
+        setPmSchedules([]);
+      } else {
+        evaluatePrimaryHold();
+      }
+    }, handleSnapshotError('pmSchedules')));
 
     unsubs.push(onSnapshot(collection(db, 'amcContracts'), (snapshot) => {
       if (!isMounted) return;
       const list: AMCContract[] = [];
       snapshot.forEach(d => list.push(d.data() as AMCContract));
-      setAmcContracts(list);
-    }, (error) => logFirestoreWarning(error, OperationType.LIST, 'amcContracts')));
+      if (list.length > 0 || !cloudEmptyHoldRef.current) setAmcContracts(list);
+    }, handleSnapshotError('amcContracts')));
 
     unsubs.push(onSnapshot(collection(db, 'requests'), (snapshot) => {
       if (!isMounted) return;
       const list: MaintenanceRequest[] = [];
       snapshot.forEach(d => list.push(d.data() as MaintenanceRequest));
-      setRequests(list);
-    }, (error) => logFirestoreWarning(error, OperationType.LIST, 'requests')));
+      if (list.length > 0 || !cloudEmptyHoldRef.current) setRequests(list);
+    }, handleSnapshotError('requests')));
 
     unsubs.push(onSnapshot(collection(db, 'spareParts'), (snapshot) => {
       if (!isMounted) return;
       const list: SparePart[] = [];
       snapshot.forEach(d => list.push(d.data() as SparePart));
-      setSpareParts(list);
-    }, (error) => logFirestoreWarning(error, OperationType.LIST, 'spareParts')));
+      if (list.length > 0 || !cloudEmptyHoldRef.current) setSpareParts(list);
+    }, handleSnapshotError('spareParts')));
 
     unsubs.push(onSnapshot(collection(db, 'technicians'), (snapshot) => {
       if (!isMounted) return;
       const list: Technician[] = [];
       snapshot.forEach(d => list.push(d.data() as Technician));
-      setTechnicians(list);
-    }, (error) => logFirestoreWarning(error, OperationType.LIST, 'technicians')));
+      if (list.length > 0 || !cloudEmptyHoldRef.current) setTechnicians(list);
+    }, handleSnapshotError('technicians')));
 
     unsubs.push(onSnapshot(collection(db, 'tools'), (snapshot) => {
       if (!isMounted) return;
       const list: ToolItem[] = [];
       snapshot.forEach(d => list.push(d.data() as ToolItem));
-      setTools(list);
-    }, (error) => logFirestoreWarning(error, OperationType.LIST, 'tools')));
+      if (list.length > 0 || !cloudEmptyHoldRef.current) setTools(list);
+    }, handleSnapshotError('tools')));
 
     unsubs.push(onSnapshot(collection(db, 'notifications'), (snapshot) => {
       if (!isMounted) return;
       const list: NotificationItem[] = [];
       snapshot.forEach(d => list.push(d.data() as NotificationItem));
-      setNotifications(list);
-    }, (error) => logFirestoreWarning(error, OperationType.LIST, 'notifications')));
+      if (list.length > 0 || !cloudEmptyHoldRef.current) setNotifications(list);
+    }, handleSnapshotError('notifications')));
 
     return () => {
       isMounted = false;
@@ -526,12 +625,46 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, [isFirebaseSignedIn]);
 
   // Auth Actions
+  const loginWithGoogle = async () => {
+    setCloudError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        setCloudError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setCloudError('This web domain is not yet authorized in Firebase Auth settings.');
+      } else {
+        setCloudError(err?.message || 'Google sign-in failed. Please try again.');
+      }
+      throw err;
+    }
+  };
+
   const loginWithMicrosoft = async (role: UserRole = 'manager') => {
     try {
       await signInWithPopup(auth, microsoftProvider);
     } catch {
       await loginWithMicrosoftAccount('nipuna@rainwear.lk', 'Nipuna (Administrator)', role, 'Plant Operations');
     }
+  };
+
+  const dismissPendingLocalUpload = () => {
+    setCloudEmptyHold(false);
+    setPendingLocalCount(0);
+    setWorkOrders([]);
+    setEquipment([]);
+    setPmSchedules([]);
+    setAmcContracts([]);
+    setRequests([]);
+    setSpareParts([]);
+    setTools([]);
+    setTechnicians([]);
+    setNotifications([]);
   };
 
   const loginWithMicrosoftAccount = async (
@@ -570,17 +703,21 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     saveStorage(STORAGE_KEYS.USER_SESSION, updated);
 
     if (canWriteCloud && auth.currentUser?.uid) {
-      const safeUid = auth.currentUser.uid.replace(/[^a-zA-Z0-9_-]/g, '_');
-      updateDoc(doc(db, 'users', safeUid), {
-        role: newRole,
-        updatedAt: new Date().toISOString()
-      }).catch(err => logFirestoreWarning(err, OperationType.UPDATE, `users/${safeUid}`));
+      // Security rules forbid non-admins from self-promoting to admin
+      if (newRole !== 'admin' || userProfile?.role === 'admin') {
+        const safeUid = sanitizeDocId(auth.currentUser.uid);
+        updateDoc(doc(db, 'users', safeUid), {
+          role: newRole,
+          updatedAt: new Date().toISOString()
+        }).catch(err => logFirestoreWarning(err, OperationType.UPDATE, `users/${safeUid}`));
+      }
     }
   };
 
   const logout = async () => {
     await signOut(auth).catch(() => {});
     setIsFirebaseSignedIn(false);
+    setIsCloudProfileReady(false);
     setIsCloudConnected(false);
     setCurrentUser(SYSTEM_ADMIN_USER);
     setUserProfile(SYSTEM_ADMIN_PROFILE);
@@ -631,9 +768,11 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setNotifications(prev => [newNotif, ...prev]);
 
     if (canWriteCloud) {
-      setDoc(doc(db, 'notifications', notifId), cleanFirestoreData(newNotif)).catch(err =>
-        logFirestoreWarning(err, OperationType.WRITE, `notifications/${notifId}`)
-      );
+      const safeNotifId = sanitizeDocId(notifId);
+      setDoc(
+        doc(db, 'notifications', safeNotifId),
+        sanitizeDocForFirestore('notifications', { ...newNotif, id: safeNotifId })
+      ).catch(err => logFirestoreWarning(err, OperationType.WRITE, `notifications/${safeNotifId}`));
     }
   }, [canWriteCloud]);
 
@@ -741,9 +880,11 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     trackOfflineAction('CREATE_WORK_ORDER', newWO);
 
     if (canWriteCloud) {
-      setDoc(doc(db, 'workOrders', newWO.id), cleanFirestoreData(newWO)).catch(err =>
-        logFirestoreWarning(err, OperationType.WRITE, `workOrders/${newWO.id}`)
-      );
+      const safeWoId = sanitizeDocId(newWO.id);
+      setDoc(
+        doc(db, 'workOrders', safeWoId),
+        sanitizeDocForFirestore('workOrders', { ...newWO, id: safeWoId })
+      ).catch(err => logFirestoreWarning(err, OperationType.WRITE, `workOrders/${safeWoId}`));
     }
 
     if (newWO.status !== 'draft') {
@@ -789,10 +930,18 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     trackOfflineAction('UPDATE_WORK_ORDER', { id, updates });
 
     if (canWriteCloud) {
-      const payload = fullUpdated ? cleanFirestoreData(fullUpdated) : cleanFirestoreData(updates);
-      setDoc(doc(db, 'workOrders', id), payload, { merge: true }).catch(err =>
-        logFirestoreWarning(err, OperationType.UPDATE, `workOrders/${id}`)
-      );
+      const safeWoId = sanitizeDocId(id);
+      const rawPayload = fullUpdated ? { ...fullUpdated, id: safeWoId } : updates;
+      const payload = sanitizeDocForFirestore('workOrders', rawPayload);
+      // Full replace when we have fullUpdated so stale legacy/null keys in Firestore are healed
+      const writePromise = fullUpdated
+        ? setDoc(doc(db, 'workOrders', safeWoId), payload)
+        : setDoc(doc(db, 'workOrders', safeWoId), payload, { merge: true });
+      writePromise.catch(err => {
+        const msg = err instanceof Error ? err.message : String(err);
+        setCloudError(`Unable to save Work Order ${safeWoId} (role: ${userProfile?.role || currentRole}): ${msg}`);
+        logFirestoreWarning(err, OperationType.UPDATE, `workOrders/${safeWoId}`);
+      });
     }
 
     // Sync linked PM schedule & equipment ONLY when a WO is actually completed
@@ -1000,9 +1149,11 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     trackOfflineAction('CREATE_EQUIPMENT', newEq);
 
     if (canWriteCloud) {
-      setDoc(doc(db, 'equipment', newEq.id), cleanFirestoreData(newEq)).catch(err =>
-        logFirestoreWarning(err, OperationType.WRITE, `equipment/${newEq.id}`)
-      );
+      const safeEqId = sanitizeDocId(newEq.id);
+      setDoc(
+        doc(db, 'equipment', safeEqId),
+        sanitizeDocForFirestore('equipment', { ...newEq, id: safeEqId })
+      ).catch(err => logFirestoreWarning(err, OperationType.WRITE, `equipment/${safeEqId}`));
     }
     return newEq;
   };
@@ -1011,9 +1162,12 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setEquipment(prev => prev.map(e => e.id === id ? { ...e, ...updates } : e));
     trackOfflineAction('UPDATE_EQUIPMENT', { id, updates });
     if (canWriteCloud) {
-      setDoc(doc(db, 'equipment', id), cleanFirestoreData(updates), { merge: true }).catch(err =>
-        logFirestoreWarning(err, OperationType.UPDATE, `equipment/${id}`)
-      );
+      const safeEqId = sanitizeDocId(id);
+      setDoc(
+        doc(db, 'equipment', safeEqId),
+        sanitizeDocForFirestore('equipment', updates),
+        { merge: true }
+      ).catch(err => logFirestoreWarning(err, OperationType.UPDATE, `equipment/${safeEqId}`));
     }
   };
 
@@ -1046,9 +1200,11 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     if (canWriteCloud) {
       created.forEach(eq => {
-        setDoc(doc(db, 'equipment', eq.id), cleanFirestoreData(eq)).catch(err =>
-          logFirestoreWarning(err, OperationType.WRITE, `equipment/${eq.id}`)
-        );
+        const safeEqId = sanitizeDocId(eq.id);
+        setDoc(
+          doc(db, 'equipment', safeEqId),
+          sanitizeDocForFirestore('equipment', { ...eq, id: safeEqId })
+        ).catch(err => logFirestoreWarning(err, OperationType.WRITE, `equipment/${safeEqId}`));
       });
     }
     return created;
@@ -1098,9 +1254,11 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setPmSchedules(prev => [...prev, newPM].sort(comparePMSchedulesAscending));
 
     if (canWriteCloud) {
-      setDoc(doc(db, 'pmSchedules', newPM.id), cleanFirestoreData(newPM)).catch(err =>
-        logFirestoreWarning(err, OperationType.WRITE, `pmSchedules/${newPM.id}`)
-      );
+      const safePmId = sanitizeDocId(newPM.id);
+      setDoc(
+        doc(db, 'pmSchedules', safePmId),
+        sanitizeDocForFirestore('pmSchedules', { ...newPM, id: safePmId })
+      ).catch(err => logFirestoreWarning(err, OperationType.WRITE, `pmSchedules/${safePmId}`));
     }
 
     return newPM;
@@ -1160,7 +1318,11 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     if (canWriteCloud) {
       created.forEach(pm => {
-        setDoc(doc(db, 'pmSchedules', pm.id), cleanFirestoreData(pm)).catch(() => {});
+        const safePmId = sanitizeDocId(pm.id);
+        setDoc(
+          doc(db, 'pmSchedules', safePmId),
+          sanitizeDocForFirestore('pmSchedules', { ...pm, id: safePmId })
+        ).catch(err => logFirestoreWarning(err, OperationType.WRITE, `pmSchedules/${safePmId}`));
       });
     }
 
@@ -1184,9 +1346,12 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setPmSchedules(prev => prev.map(p => p.id === id ? { ...p, ...mergedUpdates } : p).sort(comparePMSchedulesAscending));
 
     if (canWriteCloud) {
-      setDoc(doc(db, 'pmSchedules', id), cleanFirestoreData(mergedUpdates), { merge: true }).catch(err =>
-        logFirestoreWarning(err, OperationType.UPDATE, `pmSchedules/${id}`)
-      );
+      const safePmId = sanitizeDocId(id);
+      setDoc(
+        doc(db, 'pmSchedules', safePmId),
+        sanitizeDocForFirestore('pmSchedules', mergedUpdates),
+        { merge: true }
+      ).catch(err => logFirestoreWarning(err, OperationType.UPDATE, `pmSchedules/${safePmId}`));
     }
   };
 
@@ -1287,9 +1452,11 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     };
     setAmcContracts(prev => [newAMC, ...prev]);
     if (canWriteCloud) {
-      setDoc(doc(db, 'amcContracts', newAMC.id), cleanFirestoreData(newAMC)).catch(err =>
-        logFirestoreWarning(err, OperationType.WRITE, `amcContracts/${newAMC.id}`)
-      );
+      const safeId = sanitizeDocId(newAMC.id);
+      setDoc(
+        doc(db, 'amcContracts', safeId),
+        sanitizeDocForFirestore('amcContracts', { ...newAMC, id: safeId })
+      ).catch(err => logFirestoreWarning(err, OperationType.WRITE, `amcContracts/${safeId}`));
     }
     return newAMC;
   };
@@ -1297,9 +1464,12 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const updateAMCContract = (id: string, updates: Partial<AMCContract>) => {
     setAmcContracts(prev => prev.map(a => a.id === id ? { ...a, ...updates } : a));
     if (canWriteCloud) {
-      setDoc(doc(db, 'amcContracts', id), cleanFirestoreData(updates), { merge: true }).catch(err =>
-        logFirestoreWarning(err, OperationType.UPDATE, `amcContracts/${id}`)
-      );
+      const safeId = sanitizeDocId(id);
+      setDoc(
+        doc(db, 'amcContracts', safeId),
+        sanitizeDocForFirestore('amcContracts', updates),
+        { merge: true }
+      ).catch(err => logFirestoreWarning(err, OperationType.UPDATE, `amcContracts/${safeId}`));
     }
   };
 
@@ -1330,9 +1500,11 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     };
     setRequests(prev => [newReq, ...prev]);
     if (canWriteCloud) {
-      setDoc(doc(db, 'requests', newReq.id), cleanFirestoreData(newReq)).catch(err =>
-        logFirestoreWarning(err, OperationType.WRITE, `requests/${newReq.id}`)
-      );
+      const safeId = sanitizeDocId(newReq.id);
+      setDoc(
+        doc(db, 'requests', safeId),
+        sanitizeDocForFirestore('requests', { ...newReq, id: safeId })
+      ).catch(err => logFirestoreWarning(err, OperationType.WRITE, `requests/${safeId}`));
     }
     addNotification(
       `New Maintenance Request (${newReq.code})`,
@@ -1598,17 +1770,77 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
   };
 
   const syncAllToCloud = async () => {
-    if (!canWriteCloud) return;
+    if (!canWriteCloud) {
+      setCloudError('Sign in with Google first (and wait for profile sync) before syncing records to Firebase.');
+      return;
+    }
+    setIsSyncingCloud(true);
+    setCloudError(null);
     try {
-      const batch = writeBatch(db);
-      workOrders.forEach(wo => batch.set(doc(db, 'workOrders', wo.id), cleanFirestoreData(wo)));
-      equipment.forEach(eq => batch.set(doc(db, 'equipment', eq.id), cleanFirestoreData(eq)));
-      pmSchedules.forEach(pm => batch.set(doc(db, 'pmSchedules', pm.id), cleanFirestoreData(pm)));
-      await batch.commit();
-      setIsCloudConnected(true);
-      addNotification('Database Synchronized', 'All records synchronized with Firestore.', 'info');
+      const ops: { col: string; id: string; data: Record<string, any> }[] = [];
+      const push = (col: string, items: any[]) => {
+        items.forEach(item => {
+          if (!item?.id) return;
+          const safeId = sanitizeDocId(item.id);
+          const sanitized = sanitizeDocForFirestore(col, { ...item, id: safeId });
+          ops.push({ col, id: safeId, data: sanitized });
+        });
+      };
+
+      push('workOrders', workOrders);
+      push('equipment', equipment);
+      push('pmSchedules', pmSchedules);
+      push('amcContracts', amcContracts);
+      push('requests', requests);
+      push('spareParts', spareParts);
+      push('tools', tools);
+      push('technicians', technicians);
+      push('notifications', notifications);
+
+      let syncedCount = 0;
+      const failedPaths: string[] = [];
+      const CHUNK_SIZE = 400;
+
+      for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+        const chunk = ops.slice(i, i + CHUNK_SIZE);
+        try {
+          const batch = writeBatch(db);
+          chunk.forEach(op => {
+            batch.set(doc(db, op.col, op.id), op.data);
+          });
+          await batch.commit();
+          syncedCount += chunk.length;
+        } catch (batchErr) {
+          logFirestoreWarning(batchErr, OperationType.WRITE, `batch_sync_chunk_${i}`);
+          // Fallback per-doc so valid records succeed and exact failing doc is identified
+          for (const op of chunk) {
+            try {
+              await setDoc(doc(db, op.col, op.id), op.data);
+              syncedCount++;
+            } catch (docErr) {
+              failedPaths.push(`${op.col}/${op.id}`);
+              logFirestoreWarning(docErr, OperationType.WRITE, `${op.col}/${op.id}`);
+            }
+          }
+        }
+      }
+
+      if (failedPaths.length > 0) {
+        setCloudError(
+          `Synced ${syncedCount} record(s), but ${failedPaths.length} failed (${failedPaths.slice(0, 3).join(', ')}${failedPaths.length > 3 ? '...' : ''}).`
+        );
+      } else {
+        setCloudEmptyHold(false);
+        setPendingLocalCount(0);
+        setIsCloudConnected(true);
+        addNotification('Database Synchronized', `Synchronized ${syncedCount} record(s) with Firebase Firestore.`, 'info');
+      }
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setCloudError(`Failed to sync records to Firebase: ${message}`);
       logFirestoreWarning(err, OperationType.WRITE, 'batch_sync');
+    } finally {
+      setIsSyncingCloud(false);
     }
   };
 
@@ -1671,9 +1903,15 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
         setActiveTechnicianId,
         currentUser,
         isAuthReady,
+        isFirebaseSignedIn,
         isCloudConnected,
+        cloudError,
+        isSyncingCloud,
+        pendingLocalCount,
+        loginWithGoogle,
         loginWithMicrosoft,
         loginWithMicrosoftAccount,
+        dismissPendingLocalUpload,
         logout,
         workOrders,
         equipment,

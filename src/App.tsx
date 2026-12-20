@@ -10,16 +10,39 @@ import { RequestsWorkflow } from './components/MaintenanceRequests/RequestsWorkf
 import { EquipmentRegistry } from './components/Equipment/EquipmentRegistry';
 import { HandPowerTools } from './components/Tools/HandPowerTools';
 import { SparePartsInventory } from './components/Inventory/SparePartsInventory';
+import { Cloud, CloudOff, AlertTriangle, Loader2, Upload } from 'lucide-react';
 import { WorkOrder } from './types';
 
 const MainAppContent: React.FC = () => {
-  const { workOrders } = useMaintenance();
+  const {
+    workOrders,
+    isAuthReady,
+    isFirebaseSignedIn,
+    cloudError,
+    isSyncingCloud,
+    pendingLocalCount,
+    loginWithGoogle,
+    syncAllToCloud,
+    dismissPendingLocalUpload,
+  } = useMaintenance();
 
   const [activeTab, setActiveTab] = useState<string>('workorders');
   const [selectedWorkOrder, setSelectedWorkOrder] = useState<WorkOrder | null>(null);
   const [isCreateWOOpen, setIsCreateWOOpen] = useState<boolean>(false);
   const [editingWO, setEditingWO] = useState<WorkOrder | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
+  const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
+
+  const handleGoogleConnect = async () => {
+    setIsSigningIn(true);
+    try {
+      await loginWithGoogle();
+    } catch {
+      // cloudError state already displays actionable details
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
 
   const handleSelectWorkOrderById = (id: string) => {
     const found = workOrders.find(w => w.id === id);
@@ -69,6 +92,64 @@ const MainAppContent: React.FC = () => {
           openCreateWO={handleOpenCreateModal}
           onToggleMobileSidebar={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
         />
+
+        {/* Cloud Connection / Migration Banners */}
+        {isAuthReady && !isFirebaseSignedIn && (
+          <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+            <div className="flex items-center gap-2 min-w-0">
+              <CloudOff className="w-4 h-4 text-amber-600 shrink-0" />
+              <span className="font-medium">
+                Cloud database is not linked in this browser. Sign in with Google to load and sync live Work Order records.
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={isSigningIn}
+              onClick={handleGoogleConnect}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-black text-white text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer shrink-0"
+            >
+              {isSigningIn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5 text-emerald-400" />}
+              <span>{isSigningIn ? 'Connecting...' : 'Sign In with Google'}</span>
+            </button>
+          </div>
+        )}
+
+        {isAuthReady && isFirebaseSignedIn && pendingLocalCount > 0 && (
+          <div className="bg-blue-50 border-b border-blue-200 px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-900">
+            <div className="flex items-center gap-2 min-w-0">
+              <Upload className="w-4 h-4 text-blue-600 shrink-0" />
+              <span className="font-medium">
+                Firebase database is empty while this browser has <strong>{pendingLocalCount}</strong> local record(s). Upload them so they appear on the live web app.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isSyncingCloud}
+                onClick={syncAllToCloud}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                {isSyncingCloud ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                <span>{isSyncingCloud ? 'Uploading...' : 'Upload to Firebase'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSyncingCloud}
+                onClick={dismissPendingLocalUpload}
+                className="px-2.5 py-1.5 rounded-lg border border-blue-200 hover:bg-blue-100 text-blue-800 text-xs font-medium cursor-pointer"
+              >
+                Use Empty Cloud
+              </button>
+            </div>
+          </div>
+        )}
+
+        {cloudError && (
+          <div className="bg-rose-50 border-b border-rose-200 px-4 sm:px-6 lg:px-8 py-2 flex items-center gap-2 text-xs text-rose-800">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span className="font-medium truncate">{cloudError}</span>
+          </div>
+        )}
 
         {/* Primary Page Canvas */}
         <main className={`flex-1 overflow-y-auto overflow-x-hidden max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 ${isCreateWOOpen ? 'pt-2 pb-3 overflow-hidden flex flex-col' : 'py-6'}`}>

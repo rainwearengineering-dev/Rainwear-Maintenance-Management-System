@@ -8,7 +8,10 @@ import {
   KeyRound,
   IdCard,
   Crown,
-  LogOut
+  LogOut,
+  LogIn,
+  Upload,
+  Loader2
 } from 'lucide-react';
 import { useMaintenance } from '../../context/MaintenanceContext';
 
@@ -21,9 +24,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
   const { 
     currentUser,
     currentRole,
+    isFirebaseSignedIn,
     isCloudConnected,
+    isSyncingCloud,
     userProfile, 
     userPermissions,
+    loginWithGoogle,
+    syncAllToCloud,
     logout
   } = useMaintenance();
 
@@ -31,9 +38,20 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
 
   if (!isOpen) return null;
 
-  const displayEmail = userProfile?.email || currentUser?.email || 'nipuna@rainwear.lk';
-  const displayName = userProfile?.displayName || currentUser?.displayName || 'Nipuna (Administrator)';
+  const displayEmail = userProfile?.email || currentUser?.email || 'Not signed in';
+  const displayName = userProfile?.displayName || currentUser?.displayName || 'Local Mode';
   const displayRole = (userProfile?.role || currentRole || 'admin').toUpperCase();
+
+  const handleGoogleSignIn = async () => {
+    setAuthBusy(true);
+    try {
+      await loginWithGoogle();
+    } catch {
+      // Handled via cloudError banner
+    } finally {
+      setAuthBusy(false);
+    }
+  };
 
   const handleSignOut = async () => {
     setAuthBusy(true);
@@ -156,16 +174,37 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
 
         {/* Footer */}
         <div className="bg-slate-50 px-5 py-3 border-t border-slate-200 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            {currentUser && (
+          <div className="flex items-center gap-2 flex-wrap">
+            {isFirebaseSignedIn ? (
+              <>
+                <button
+                  type="button"
+                  disabled={authBusy || isSyncingCloud}
+                  onClick={syncAllToCloud}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {isSyncingCloud ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  <span>{isSyncingCloud ? 'Syncing...' : 'Sync to Firebase'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={handleSignOut}
+                  className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
                 disabled={authBusy}
-                onClick={handleSignOut}
-                className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+                onClick={handleGoogleSignIn}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-black text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Sign Out</span>
+                {authBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5 text-emerald-400" />}
+                <span>{authBusy ? 'Connecting...' : 'Sign In with Google'}</span>
               </button>
             )}
           </div>
