@@ -1,0 +1,342 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Operational user profile and RBAC role assignment (non-PII fields).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["ADMINISTRATOR", "ENGINEERING_MANAGER", "ENGINEER_PLANNER", "SUPERVISOR", "TECHNICIAN", "VIEWER"] },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "personnelId": { "type": "string", "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document stored under /users/{userId}/private/info.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "PersonnelRecord": {
+      "title": "PersonnelRecord",
+      "description": "Internal maintenance technician or external AMC service provider.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "employeeCode": { "type": "string", "maxLength": 40 },
+        "type": { "type": "string", "enum": ["INTERNAL", "EXTERNAL_AMC"] },
+        "roleTitle": { "type": "string", "maxLength": 80 },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "linkedUserUid": { "type": "string", "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "type", "isActive", "createdAt", "updatedAt"]
+    },
+    "LookupItem": {
+      "title": "LookupItem",
+      "description": "Configurable master lookup item for categories, WO types, locations, or departments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "name", "isActive", "createdAt", "updatedAt"]
+    },
+    "PMMasterRecord": {
+      "title": "PMMasterRecord",
+      "description": "Central Master Preventive Maintenance plan (PM Summary equivalent).",
+      "type": "object",
+      "properties": {
+        "masterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sectionGroup": { "type": "string", "maxLength": 160 },
+        "woType": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "woCat": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "frequency": { "type": "string", "enum": ["DAILY", "WEEKLY", "2-WEEKLY", "MONTHLY", "2-MONTHLY", "3-MONTHLY", "4-MONTHLY", "YEARLY", "UNSPECIFIED"] },
+        "location": { "type": "string", "maxLength": 64 },
+        "woNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "machine": { "type": "string", "maxLength": 120 },
+        "woDescription": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "durationMinutes": { "type": "number" },
+        "assignedMemberIds": { "type": "array" },
+        "assignedMembersDisplay": { "type": "string", "maxLength": 300 },
+        "assignedUserUids": { "type": "array" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "anchorDay": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "needsReview": { "type": "boolean" },
+        "reviewNotes": { "type": "string", "maxLength": 500 },
+        "sourceWorksheet": { "type": "string", "maxLength": 160 },
+        "sourceRow": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["masterId", "woType", "woCat", "frequency", "woNumber", "woDescription", "isActive", "createdAt", "createdBy", "updatedAt", "updatedBy"]
+    },
+    "PMOccurrence": {
+      "title": "PMOccurrence",
+      "description": "Individual scheduled preventive maintenance occurrence preserving all 15 Excel columns.",
+      "type": "object",
+      "properties": {
+        "occurrenceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "masterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cycleKey": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "scheduleMonth": { "type": "string", "maxLength": 10 },
+        "sectionGroup": { "type": "string", "maxLength": 160 },
+        "woType": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "woCat": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "frequency": { "type": "string", "enum": ["DAILY", "WEEKLY", "2-WEEKLY", "MONTHLY", "2-MONTHLY", "3-MONTHLY", "4-MONTHLY", "YEARLY", "UNSPECIFIED"] },
+        "location": { "type": "string", "maxLength": 64 },
+        "woNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "machine": { "type": "string", "maxLength": 120 },
+        "woDescription": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "durationMinutes": { "type": "number" },
+        "assignedMemberIds": { "type": "array" },
+        "assignedMembersDisplay": { "type": "string", "maxLength": 300 },
+        "assignedUserUids": { "type": "array" },
+        "previousServiceDate": { "type": "string", "maxLength": 20 },
+        "pendingServiceDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["PEN", "SCH", "COM", "UNCLASSIFIED"] },
+        "scheduledDate": { "type": "string", "maxLength": 20 },
+        "completedDate": { "type": "string", "maxLength": 20 },
+        "nextServiceDate": { "type": "string", "maxLength": 20 },
+        "verificationStatus": { "type": "string", "enum": ["NOT_SUBMITTED", "SUBMITTED", "UNDER_REVIEW", "VERIFIED", "RETURNED"] },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "latestExecutionId": { "type": "string", "maxLength": 128 },
+        "isArchived": { "type": "boolean" },
+        "needsReview": { "type": "boolean" },
+        "sourceWorksheet": { "type": "string", "maxLength": 160 },
+        "sourceRow": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["occurrenceId", "masterId", "cycleKey", "scheduleMonth", "woType", "woCat", "frequency", "woNumber", "woDescription", "status", "verificationStatus", "isArchived", "createdAt", "createdBy", "updatedAt", "updatedBy"]
+    },
+    "PMExecutionRecord": {
+      "title": "PMExecutionRecord",
+      "description": "Technician execution log for an occurrence.",
+      "type": "object",
+      "properties": {
+        "executionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "occurrenceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "masterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "performedByPersonnelIds": { "type": "array" },
+        "performedByDisplay": { "type": "string", "maxLength": 300 },
+        "loggedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actualCompletionDate": { "type": "string", "maxLength": 20 },
+        "actualStartTime": { "type": "string", "maxLength": 20 },
+        "actualFinishTime": { "type": "string", "maxLength": 20 },
+        "actualLabourHours": { "type": "number" },
+        "workCarriedOut": { "type": "string", "maxLength": 2000 },
+        "inspectionFindings": { "type": "string", "maxLength": 2000 },
+        "remarks": { "type": "string", "maxLength": 1000 },
+        "submittedForVerification": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["executionId", "occurrenceId", "masterId", "loggedByUid", "workCarriedOut", "submittedForVerification", "createdAt", "updatedAt"]
+    },
+    "PMVerificationRecord": {
+      "title": "PMVerificationRecord",
+      "description": "Immutable verification audit step by Supervisor or Engineering Manager.",
+      "type": "object",
+      "properties": {
+        "verificationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "occurrenceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "executionId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "enum": ["SUBMITTED", "UNDER_REVIEW", "VERIFIED", "RETURNED"] },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "comments": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["verificationId", "occurrenceId", "action", "actorUid", "actorName", "actorRole", "createdAt"]
+    },
+    "AttachmentRecord": {
+      "title": "AttachmentRecord",
+      "description": "Photo or service document attached to an occurrence execution.",
+      "type": "object",
+      "properties": {
+        "attachmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "occurrenceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "contentType": { "type": "string", "maxLength": 120 },
+        "sizeBytes": { "type": "number" },
+        "storagePath": { "type": "string", "maxLength": 500 },
+        "downloadUrl": { "type": "string", "maxLength": 1000 },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploadedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["attachmentId", "occurrenceId", "fileName", "storagePath", "downloadUrl", "uploadedByUid", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Deduplicated in-app notification for PM workflow events.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventKey": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "type": { "type": "string", "enum": ["DUE_TODAY", "UPCOMING", "OVERDUE", "ASSIGNED", "REASSIGNED", "SUBMITTED", "RETURNED", "VERIFIED"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "occurrenceId": { "type": "string", "maxLength": 128 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "targetRoles": { "type": "array" },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "eventKey", "type", "title", "message", "isRead", "createdAt"]
+    },
+    "ImportHistoryRecord": {
+      "title": "ImportHistoryRecord",
+      "description": "Traceability log for staged & committed Excel/CSV migrations.",
+      "type": "object",
+      "properties": {
+        "importId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "scheduleMonth": { "type": "string", "maxLength": 10 },
+        "identifiedCount": { "type": "number" },
+        "importedMasterCount": { "type": "number" },
+        "importedOccurrenceCount": { "type": "number" },
+        "reviewCount": { "type": "number" },
+        "duplicateCandidateCount": { "type": "number" },
+        "missingInfoCount": { "type": "number" },
+        "errorCount": { "type": "number" },
+        "importedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "importedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["importId", "fileName", "scheduleMonth", "importedMasterCount", "importedOccurrenceCount", "importedByUid", "createdAt"]
+    },
+    "AuditLogRecord": {
+      "title": "AuditLogRecord",
+      "description": "Immutable engineering audit trail entry.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "recordType": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "recordId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordRef": { "type": "string", "maxLength": 160 },
+        "previousValue": { "type": "string", "maxLength": 2000 },
+        "newValue": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "actorUid", "actorName", "action", "recordType", "recordId", "createdAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Global scheduling, working-day, and verification policies.",
+      "type": "object",
+      "properties": {
+        "settingId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workingDayAdjustmentEnabled": { "type": "boolean" },
+        "workWeekDays": { "type": "array" },
+        "shiftPolicy": { "type": "string", "enum": ["NEXT_WORKING_DAY", "PREVIOUS_WORKING_DAY"] },
+        "holidays": { "type": "array" },
+        "requireManagerApproval": { "type": "boolean" },
+        "defaultDurations": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["settingId", "workingDayAdjustmentEnabled", "workWeekDays", "shiftPolicy", "requireManagerApproval", "updatedAt", "updatedBy"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User operational profiles and RBAC roles."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII (email, phone) accessible only to owner or Administrator."
+    },
+    "/personnel/{personnelId}": {
+      "schema": { "$ref": "#/entities/PersonnelRecord" },
+      "description": "Maintenance technicians and external AMC contractors."
+    },
+    "/departments/{departmentId}": {
+      "schema": { "$ref": "#/entities/LookupItem" },
+      "description": "Engineering and factory departments."
+    },
+    "/locations/{locationId}": {
+      "schema": { "$ref": "#/entities/LookupItem" },
+      "description": "Factory units and locations (U01-LAB, U02-CUT, FAC, etc.)."
+    },
+    "/pm_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/LookupItem" },
+      "description": "Maintenance work-order categories (G-MC, EL, AMC, ME, etc.)."
+    },
+    "/work_order_types/{woTypeId}": {
+      "schema": { "$ref": "#/entities/LookupItem" },
+      "description": "Work-order types (PM01, PM02, PM03, ZM01, ZM03, etc.)."
+    },
+    "/maintenance_frequencies/{freqId}": {
+      "schema": { "$ref": "#/entities/LookupItem" },
+      "description": "Supported maintenance frequencies."
+    },
+    "/pm_master/{masterId}": {
+      "schema": { "$ref": "#/entities/PMMasterRecord" },
+      "description": "Master Preventive Maintenance register."
+    },
+    "/pm_occurrences/{occurrenceId}": {
+      "schema": { "$ref": "#/entities/PMOccurrence" },
+      "description": "Monthly and scheduled PM occurrences."
+    },
+    "/pm_execution_records/{executionId}": {
+      "schema": { "$ref": "#/entities/PMExecutionRecord" },
+      "description": "Technician execution records."
+    },
+    "/pm_verifications/{verificationId}": {
+      "schema": { "$ref": "#/entities/PMVerificationRecord" },
+      "description": "Supervisor and manager verification history."
+    },
+    "/attachments/{attachmentId}": {
+      "schema": { "$ref": "#/entities/AttachmentRecord" },
+      "description": "Execution photograph and document metadata."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Deduplicated user and role notifications."
+    },
+    "/import_history/{importId}": {
+      "schema": { "$ref": "#/entities/ImportHistoryRecord" },
+      "description": "Excel/CSV migration history records."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogRecord" },
+      "description": "Immutable engineering audit trail."
+    },
+    "/system_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettings" },
+      "description": "System scheduling and workflow policies."
+    }
+  }
+}

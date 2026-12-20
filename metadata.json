@@ -1,0 +1,10 @@
+{
+  "name": "Maintenance Management System",
+  "description": "Enterprise Maintenance Management System for work orders, preventive maintenance, AMC schedules, spare parts inventory, technician field tracking, and real-time KPI analytics.",
+  "requestFramePermissions": [
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

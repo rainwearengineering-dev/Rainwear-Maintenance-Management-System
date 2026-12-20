@@ -1,0 +1,477 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Functions ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function userDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserRole() {
+      return userDocExists()
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'operator';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && getUserRole() == 'admin';
+    }
+
+    function isManagerOrAdmin() {
+      return isSignedIn() && getUserRole() in ['admin', 'manager'];
+    }
+
+    function isTechnicianOrAbove() {
+      return isSignedIn() && getUserRole() in ['admin', 'manager', 'technician'];
+    }
+
+    function isInventoryStaff() {
+      return isSignedIn() && getUserRole() in ['admin', 'manager', 'technician', 'storekeeper'];
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || data[key] is number;
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isOptionalList(data, key, maxLen) {
+      return !(key in data) || (data[key] is list && data[key].size() <= maxLen);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'firstName', 'lastName', 'role', 'department',
+          'employeeId', 'jobTitle', 'phone', 'photoURL', 'isActive', 'isProfileCompleted',
+          'status', 'assignedBy', 'roleAssignedAt', 'createdAt', 'updatedAt',
+          'lastLogin', 'loginCount', 'provider', 'permissions'
+        ])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 160
+        && data.role in ['admin', 'manager', 'technician', 'operator', 'storekeeper', 'auditor']
+        && isOptionalString(data, 'email', 200)
+        && isOptionalString(data, 'firstName', 100)
+        && isOptionalString(data, 'lastName', 100)
+        && isOptionalString(data, 'department', 120)
+        && isOptionalString(data, 'employeeId', 64)
+        && isOptionalString(data, 'jobTitle', 120)
+        && isOptionalString(data, 'phone', 60)
+        && isOptionalString(data, 'photoURL', 500)
+        && isOptionalBool(data, 'isActive')
+        && isOptionalBool(data, 'isProfileCompleted')
+        && isOptionalString(data, 'status', 40)
+        && isOptionalString(data, 'assignedBy', 160)
+        && isOptionalString(data, 'roleAssignedAt', 64)
+        && isOptionalString(data, 'createdAt', 64)
+        && isOptionalString(data, 'updatedAt', 64)
+        && isOptionalString(data, 'lastLogin', 64)
+        && isOptionalNumber(data, 'loginCount')
+        && isOptionalString(data, 'provider', 64)
+        && (!('permissions' in data) || data.permissions is map);
+    }
+
+    function isValidWorkOrder(data) {
+      return data.keys().hasAll(['id', 'code', 'title', 'status', 'priority', 'type'])
+        && data.keys().hasOnly([
+          'id', 'code', 'title', 'description', 'equipmentId', 'equipmentName', 'equipmentLocation',
+          'priority', 'type', 'status', 'assignedTechnicianIds', 'assignedTechnicianNames',
+          'createdDate', 'scheduledStartDate', 'scheduledDueDate', 'actualStartDate',
+          'actualCompletedDate', 'closedDate', 'estimatedHours', 'actualHours', 'hourlyRate',
+          'checklist', 'partsUsed', 'laborCost', 'partsCost', 'totalCost', 'failureCause',
+          'resolutionNotes', 'signedBy', 'signedAt', 'amcContractId', 'pmScheduleId',
+          'requestId', 'offlineCreated'
+        ])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 500
+        && data.status in ['draft', 'scheduled', 'in_progress', 'on_hold', 'completed', 'closed']
+        && data.priority in ['low', 'medium', 'high', 'critical']
+        && data.type in ['corrective', 'preventive', 'emergency', 'amc_service', 'inspection']
+        && isOptionalString(data, 'description', 4000)
+        && isOptionalString(data, 'equipmentId', 128)
+        && isOptionalString(data, 'equipmentName', 300)
+        && isOptionalString(data, 'equipmentLocation', 160)
+        && isOptionalList(data, 'assignedTechnicianIds', 20)
+        && isOptionalList(data, 'assignedTechnicianNames', 20)
+        && isOptionalString(data, 'createdDate', 40)
+        && isOptionalString(data, 'scheduledStartDate', 40)
+        && isOptionalString(data, 'scheduledDueDate', 40)
+        && isOptionalString(data, 'actualStartDate', 40)
+        && isOptionalString(data, 'actualCompletedDate', 40)
+        && isOptionalString(data, 'closedDate', 40)
+        && isOptionalNumber(data, 'estimatedHours')
+        && isOptionalNumber(data, 'actualHours')
+        && isOptionalNumber(data, 'hourlyRate')
+        && isOptionalList(data, 'checklist', 100)
+        && isOptionalList(data, 'partsUsed', 100)
+        && isOptionalNumber(data, 'laborCost')
+        && isOptionalNumber(data, 'partsCost')
+        && isOptionalNumber(data, 'totalCost')
+        && isOptionalString(data, 'failureCause', 300)
+        && isOptionalString(data, 'resolutionNotes', 2000)
+        && isOptionalString(data, 'signedBy', 160)
+        && isOptionalString(data, 'signedAt', 40)
+        && isOptionalString(data, 'amcContractId', 128)
+        && isOptionalString(data, 'pmScheduleId', 128)
+        && isOptionalString(data, 'requestId', 128)
+        && isOptionalBool(data, 'offlineCreated');
+    }
+
+    function isValidEquipment(data) {
+      return data.keys().hasAll(['id', 'code', 'name', 'status', 'criticality'])
+        && data.keys().hasOnly([
+          'id', 'code', 'name', 'category', 'model', 'serialNumber', 'location',
+          'department', 'installDate', 'status', 'criticality', 'runningHours',
+          'lastMaintenanceDate', 'nextMaintenanceDate', 'amcContractId', 'amcContractTitle',
+          'mtbfHours', 'mttrHours', 'uptimePercentage'
+        ])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.status in ['operational', 'under_maintenance', 'breakdown', 'standby']
+        && data.criticality in ['critical', 'high', 'medium', 'low']
+        && isOptionalString(data, 'category', 100)
+        && isOptionalString(data, 'model', 120)
+        && isOptionalString(data, 'serialNumber', 120)
+        && isOptionalString(data, 'location', 120)
+        && isOptionalString(data, 'department', 120)
+        && isOptionalString(data, 'installDate', 40)
+        && isOptionalNumber(data, 'runningHours')
+        && isOptionalString(data, 'lastMaintenanceDate', 40)
+        && isOptionalString(data, 'nextMaintenanceDate', 40)
+        && isOptionalString(data, 'amcContractId', 128)
+        && isOptionalString(data, 'amcContractTitle', 200)
+        && isOptionalNumber(data, 'mtbfHours')
+        && isOptionalNumber(data, 'mttrHours')
+        && isOptionalNumber(data, 'uptimePercentage');
+    }
+
+    function isValidPMSchedule(data) {
+      return data.keys().hasAll(['id', 'code', 'title', 'frequency'])
+        && data.keys().hasOnly([
+          'id', 'code', 'title', 'description', 'equipmentId', 'equipmentName',
+          'equipmentIds', 'equipmentNames', 'frequency', 'meterIntervalHours', 'currentMeterReading',
+          'lastTriggerDate', 'nextDueDate', 'assignedTechnicianId', 'assignedTechnicianName',
+          'estimatedDurationHours', 'checklistTemplate', 'active', 'autoGenerateWorkOrder', 'amcContractId'
+        ])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 500
+        && data.frequency in ['daily', 'weekly', 'bi-weekly', 'monthly', 'quarterly', 'semi-annual', 'annually', 'meter_hours']
+        && isOptionalString(data, 'description', 2000)
+        && isOptionalString(data, 'equipmentId', 128)
+        && isOptionalString(data, 'equipmentName', 300)
+        && isOptionalList(data, 'equipmentIds', 20)
+        && isOptionalList(data, 'equipmentNames', 20)
+        && isOptionalNumber(data, 'meterIntervalHours')
+        && isOptionalNumber(data, 'currentMeterReading')
+        && isOptionalString(data, 'lastTriggerDate', 40)
+        && isOptionalString(data, 'nextDueDate', 40)
+        && isOptionalString(data, 'assignedTechnicianId', 128)
+        && isOptionalString(data, 'assignedTechnicianName', 200)
+        && isOptionalNumber(data, 'estimatedDurationHours')
+        && isOptionalList(data, 'checklistTemplate', 50)
+        && isOptionalBool(data, 'active')
+        && isOptionalBool(data, 'autoGenerateWorkOrder')
+        && isOptionalString(data, 'amcContractId', 128);
+    }
+
+    function isValidAMCContract(data) {
+      return data.keys().hasAll(['id', 'contractNumber', 'title', 'vendorName', 'status'])
+        && data.keys().hasOnly([
+          'id', 'contractNumber', 'title', 'vendorName', 'contactPerson', 'contactPhone',
+          'contactEmail', 'startDate', 'endDate', 'slaResponseHours', 'annualCost', 'status',
+          'coveredEquipmentIds', 'coveredEquipmentNames', 'scheduledVisitsPerYear',
+          'completedVisits', 'nextVisitDate', 'scopeOfWork'
+        ])
+        && isValidId(data.id)
+        && data.contractNumber is string && data.contractNumber.size() >= 1 && data.contractNumber.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 200
+        && data.status in ['active', 'expiring_soon', 'expired', 'terminated']
+        && isOptionalString(data, 'contactPerson', 160)
+        && isOptionalString(data, 'contactPhone', 60)
+        && isOptionalString(data, 'contactEmail', 200)
+        && isOptionalString(data, 'startDate', 40)
+        && isOptionalString(data, 'endDate', 40)
+        && isOptionalNumber(data, 'slaResponseHours')
+        && isOptionalNumber(data, 'annualCost')
+        && isOptionalList(data, 'coveredEquipmentIds', 50)
+        && isOptionalList(data, 'coveredEquipmentNames', 50)
+        && isOptionalNumber(data, 'scheduledVisitsPerYear')
+        && isOptionalNumber(data, 'completedVisits')
+        && isOptionalString(data, 'nextVisitDate', 40)
+        && isOptionalString(data, 'scopeOfWork', 2000);
+    }
+
+    function isValidRequest(data) {
+      return data.keys().hasAll(['id', 'code', 'title', 'status'])
+        && data.keys().hasOnly([
+          'id', 'code', 'title', 'description', 'equipmentId', 'equipmentName',
+          'location', 'urgency', 'reportedBy', 'reportedByEmail', 'reportedDate',
+          'status', 'convertedWorkOrderId', 'rejectionReason', 'attachmentName'
+        ])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && data.status in ['pending_approval', 'approved', 'rejected']
+        && isOptionalString(data, 'description', 2000)
+        && isOptionalString(data, 'equipmentId', 128)
+        && isOptionalString(data, 'equipmentName', 200)
+        && isOptionalString(data, 'location', 160)
+        && (!('urgency' in data) || data.urgency in ['low', 'medium', 'high', 'critical'])
+        && isOptionalString(data, 'reportedBy', 160)
+        && isOptionalString(data, 'reportedByEmail', 200)
+        && isOptionalString(data, 'reportedDate', 40)
+        && isOptionalString(data, 'convertedWorkOrderId', 128)
+        && isOptionalString(data, 'rejectionReason', 1000)
+        && isOptionalString(data, 'attachmentName', 255);
+    }
+
+    function isValidSparePart(data) {
+      return data.keys().hasAll(['id', 'sku', 'name', 'quantity', 'unitCost'])
+        && data.keys().hasOnly([
+          'id', 'sku', 'name', 'category', 'quantity', 'minQuantity',
+          'unitCost', 'unitOfMeasure', 'locationBin', 'supplier',
+          'compatibleEquipmentNames', 'lastRestockedDate'
+        ])
+        && isValidId(data.id)
+        && data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.quantity is number && data.quantity >= 0
+        && data.unitCost is number && data.unitCost >= 0
+        && isOptionalString(data, 'category', 100)
+        && isOptionalNumber(data, 'minQuantity')
+        && isOptionalString(data, 'unitOfMeasure', 40)
+        && isOptionalString(data, 'locationBin', 80)
+        && isOptionalString(data, 'supplier', 160)
+        && isOptionalList(data, 'compatibleEquipmentNames', 50)
+        && isOptionalString(data, 'lastRestockedDate', 40);
+    }
+
+    function isValidTechnician(data) {
+      return data.keys().hasAll(['id', 'name', 'status'])
+        && data.keys().hasOnly([
+          'id', 'name', 'email', 'phone', 'roleTitle', 'skills', 'status',
+          'currentWorkOrderCode', 'currentWorkOrderTitle', 'productivityScore',
+          'tasksCompletedThisMonth', 'totalHoursLogged', 'location'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.status in ['on_duty', 'in_field', 'on_break', 'offline']
+        && isOptionalString(data, 'email', 200)
+        && isOptionalString(data, 'phone', 60)
+        && isOptionalString(data, 'roleTitle', 120)
+        && isOptionalList(data, 'skills', 30)
+        && isOptionalString(data, 'currentWorkOrderCode', 64)
+        && isOptionalString(data, 'currentWorkOrderTitle', 200)
+        && isOptionalNumber(data, 'productivityScore')
+        && isOptionalNumber(data, 'tasksCompletedThisMonth')
+        && isOptionalNumber(data, 'totalHoursLogged')
+        && (!('location' in data) || data.location is map);
+    }
+
+    function isValidTool(data) {
+      return data.keys().hasAll(['id', 'code', 'name'])
+        && data.keys().hasOnly([
+          'id', 'code', 'name', 'type', 'category', 'brand', 'model',
+          'serialNumber', 'status', 'condition', 'location',
+          'assignedTechnicianId', 'assignedTechnicianName', 'checkedOutDate',
+          'expectedReturnDate', 'purchaseDate', 'purchaseCost',
+          'lastCalibrationDate', 'nextCalibrationDate', 'requiresCalibration',
+          'notes'
+        ])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && isOptionalString(data, 'type', 60)
+        && isOptionalString(data, 'category', 100)
+        && isOptionalString(data, 'brand', 120)
+        && isOptionalString(data, 'model', 120)
+        && isOptionalString(data, 'serialNumber', 120)
+        && (!('status' in data) || data.status in ['available', 'checked_out', 'maintenance', 'calibration_due', 'retired'])
+        && isOptionalString(data, 'condition', 60)
+        && isOptionalString(data, 'location', 120)
+        && isOptionalString(data, 'assignedTechnicianId', 128)
+        && isOptionalString(data, 'assignedTechnicianName', 160)
+        && isOptionalString(data, 'checkedOutDate', 40)
+        && isOptionalString(data, 'expectedReturnDate', 40)
+        && isOptionalString(data, 'purchaseDate', 40)
+        && isOptionalNumber(data, 'purchaseCost')
+        && isOptionalString(data, 'lastCalibrationDate', 40)
+        && isOptionalString(data, 'nextCalibrationDate', 40)
+        && isOptionalBool(data, 'requiresCalibration')
+        && isOptionalString(data, 'notes', 1000);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'title', 'message', 'type', 'timestamp', 'read'])
+        && data.keys().hasOnly(['id', 'title', 'message', 'type', 'timestamp', 'read', 'linkTab', 'relatedId'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
+        && data.type in ['overdue', 'urgent', 'request', 'stock', 'amc', 'info']
+        && data.timestamp is string && data.timestamp.size() >= 1 && data.timestamp.size() <= 64
+        && data.read is bool
+        && isOptionalString(data, 'linkTab', 64)
+        && isOptionalString(data, 'relatedId', 128);
+    }
+
+    // --- Collection Rules ---
+
+    // Connection test doc
+    match /test/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+    }
+
+    // User profiles
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isValidId(userId) && isSignedIn() && isValidUserProfile(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == userId
+          && incoming().uid == userId
+          && incoming().role in ['manager', 'technician', 'operator', 'storekeeper', 'auditor']
+        )
+      );
+      allow update: if isValidId(userId) && isSignedIn() && isValidUserProfile(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == userId
+          && incoming().uid == existing().uid
+          && incoming().role != 'admin'
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Work Orders
+    match /workOrders/{workOrderId} {
+      allow get: if isValidId(workOrderId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(workOrderId) && isTechnicianOrAbove() && isValidWorkOrder(incoming())
+        && incoming().id == workOrderId;
+      allow update: if isValidId(workOrderId) && isTechnicianOrAbove() && isValidWorkOrder(incoming())
+        && incoming().id == existing().id;
+      allow delete: if isValidId(workOrderId) && isManagerOrAdmin();
+    }
+
+    // Equipment Assets
+    match /equipment/{equipmentId} {
+      allow get: if isValidId(equipmentId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(equipmentId) && isManagerOrAdmin() && isValidEquipment(incoming())
+        && incoming().id == equipmentId;
+      allow update: if isValidId(equipmentId) && isManagerOrAdmin() && isValidEquipment(incoming())
+        && incoming().id == existing().id;
+      allow delete: if isValidId(equipmentId) && isManagerOrAdmin();
+    }
+
+    // Preventive Maintenance Schedules
+    match /pmSchedules/{pmScheduleId} {
+      allow get: if isValidId(pmScheduleId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(pmScheduleId) && isManagerOrAdmin() && isValidPMSchedule(incoming())
+        && incoming().id == pmScheduleId;
+      allow update: if isValidId(pmScheduleId) && isManagerOrAdmin() && isValidPMSchedule(incoming())
+        && incoming().id == existing().id;
+      allow delete: if isValidId(pmScheduleId) && isManagerOrAdmin();
+    }
+
+    // Annual Maintenance Contracts
+    match /amcContracts/{amcContractId} {
+      allow get: if isValidId(amcContractId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(amcContractId) && isManagerOrAdmin() && isValidAMCContract(incoming())
+        && incoming().id == amcContractId;
+      allow update: if isValidId(amcContractId) && isManagerOrAdmin() && isValidAMCContract(incoming())
+        && incoming().id == existing().id;
+      allow delete: if isValidId(amcContractId) && isManagerOrAdmin();
+    }
+
+    // Maintenance Requests
+    match /requests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(requestId) && isSignedIn() && isValidRequest(incoming())
+        && incoming().id == requestId
+        && incoming().status == 'pending_approval';
+      allow update: if isValidId(requestId) && isManagerOrAdmin() && isValidRequest(incoming())
+        && incoming().id == existing().id;
+      allow delete: if isValidId(requestId) && isManagerOrAdmin();
+    }
+
+    // Spare Parts Inventory
+    match /spareParts/{partId} {
+      allow get: if isValidId(partId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(partId) && isInventoryStaff() && isValidSparePart(incoming())
+        && incoming().id == partId;
+      allow update: if isValidId(partId) && isInventoryStaff() && isValidSparePart(incoming())
+        && incoming().id == existing().id;
+      allow delete: if isValidId(partId) && isManagerOrAdmin();
+    }
+
+    // Technicians Roster
+    match /technicians/{technicianId} {
+      allow get: if isValidId(technicianId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(technicianId) && isManagerOrAdmin() && isValidTechnician(incoming())
+        && incoming().id == technicianId;
+      allow update: if isValidId(technicianId) && isTechnicianOrAbove() && isValidTechnician(incoming())
+        && incoming().id == existing().id;
+      allow delete: if isValidId(technicianId) && isManagerOrAdmin();
+    }
+
+    // Hand & Power Tools
+    match /tools/{toolId} {
+      allow get: if isValidId(toolId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(toolId) && isInventoryStaff() && isValidTool(incoming())
+        && incoming().id == toolId;
+      allow update: if isValidId(toolId) && isInventoryStaff() && isValidTool(incoming())
+        && incoming().id == existing().id;
+      allow delete: if isValidId(toolId) && isManagerOrAdmin();
+    }
+
+    // In-App Notifications
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(notificationId) && isSignedIn() && isValidNotification(incoming())
+        && incoming().id == notificationId;
+      allow update: if isValidId(notificationId) && isSignedIn() && isValidNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notificationId) && isManagerOrAdmin();
+    }
+  }
+}

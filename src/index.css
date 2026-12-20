@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: 'Calibri Light', Calibri, 'Segoe UI Light', 'Segoe UI', Candara, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+:root {
+  font-family: 'Calibri Light', Calibri, 'Segoe UI Light', 'Segoe UI', Candara, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+body {
+  font-family: 'Calibri Light', Calibri, 'Segoe UI Light', 'Segoe UI', Candara, -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-sans {
+  font-family: 'Calibri Light', Calibri, 'Segoe UI Light', 'Segoe UI', Candara, -apple-system, BlinkMacSystemFont, sans-serif !important;
+}

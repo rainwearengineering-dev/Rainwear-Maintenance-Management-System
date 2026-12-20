@@ -1,0 +1,631 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrapAdmin() {
+      return isSignedIn() && request.auth.token.email == 'nelkaduwa@gmail.com';
+    }
+
+    function userDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isBootstrapAdmin() || (userDocExists() && getUserData().isActive == true);
+    }
+
+    function hasRole(roles) {
+      return isActiveUser() && (
+        isBootstrapAdmin() ||
+        (userDocExists() && getUserData().role in roles)
+      );
+    }
+
+    function isAdmin() {
+      return hasRole(['ADMINISTRATOR']);
+    }
+
+    function isManagerOrPlanner() {
+      return hasRole(['ADMINISTRATOR', 'ENGINEERING_MANAGER', 'ENGINEER_PLANNER']);
+    }
+
+    function isVerifier() {
+      return hasRole(['ADMINISTRATOR', 'ENGINEERING_MANAGER', 'SUPERVISOR']);
+    }
+
+    function isTechnicianOrAbove() {
+      return hasRole(['ADMINISTRATOR', 'ENGINEERING_MANAGER', 'ENGINEER_PLANNER', 'SUPERVISOR', 'TECHNICIAN']);
+    }
+
+    function isStaff() {
+      return hasRole(['ADMINISTRATOR', 'ENGINEERING_MANAGER', 'ENGINEER_PLANNER', 'SUPERVISOR', 'TECHNICIAN', 'VIEWER']);
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function userRoleInTargetRoles() {
+      return userDocExists() && (getUserData().role in existing().targetRoles);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'departmentId', 'personnelId', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['ADMINISTRATOR', 'ENGINEERING_MANAGER', 'ENGINEER_PLANNER', 'SUPERVISOR', 'TECHNICIAN', 'VIEWER']
+        && isOptionalString(data, 'departmentId', 64)
+        && isOptionalString(data, 'personnelId', 128)
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isOptionalString(data, 'phone', 40)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPersonnel(data) {
+      return data.keys().hasAll(['id', 'name', 'type', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'employeeCode', 'type', 'roleTitle', 'departmentId', 'linkedUserUid', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isOptionalString(data, 'employeeCode', 40)
+        && data.type in ['INTERNAL', 'EXTERNAL_AMC']
+        && isOptionalString(data, 'roleTitle', 80)
+        && isOptionalString(data, 'departmentId', 64)
+        && isOptionalString(data, 'linkedUserUid', 128)
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLookup(data) {
+      return data.keys().hasAll(['id', 'code', 'name', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'code', 'name', 'description', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isOptionalString(data, 'description', 300)
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPMMaster(data) {
+      return data.keys().hasAll(['masterId', 'woType', 'woCat', 'frequency', 'woNumber', 'woDescription', 'isActive', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly([
+          'masterId', 'sectionGroup', 'woType', 'woCat', 'frequency', 'location', 'woNumber',
+          'machine', 'woDescription', 'durationMinutes', 'assignedMemberIds', 'assignedMembersDisplay',
+          'assignedUserUids', 'startDate', 'anchorDay', 'isActive', 'needsReview', 'reviewNotes',
+          'sourceWorksheet', 'sourceRow', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
+        ])
+        && isValidId(data.masterId)
+        && isOptionalString(data, 'sectionGroup', 160)
+        && data.woType is string && data.woType.size() >= 1 && data.woType.size() <= 24
+        && data.woCat is string && data.woCat.size() >= 1 && data.woCat.size() <= 24
+        && data.frequency in ['DAILY', 'WEEKLY', '2-WEEKLY', 'MONTHLY', '2-MONTHLY', '3-MONTHLY', '4-MONTHLY', 'YEARLY', 'UNSPECIFIED']
+        && isOptionalString(data, 'location', 64)
+        && data.woNumber is string && data.woNumber.size() >= 1 && data.woNumber.size() <= 64
+        && isOptionalString(data, 'machine', 120)
+        && data.woDescription is string && data.woDescription.size() >= 1 && data.woDescription.size() <= 500
+        && (!('durationMinutes' in data) || (data.durationMinutes is number && data.durationMinutes >= 0 && data.durationMinutes <= 10000))
+        && (!('assignedMemberIds' in data) || isBoundedStringList(data.assignedMemberIds, 20))
+        && isOptionalString(data, 'assignedMembersDisplay', 300)
+        && (!('assignedUserUids' in data) || isBoundedStringList(data.assignedUserUids, 20))
+        && isOptionalString(data, 'startDate', 20)
+        && (!('anchorDay' in data) || (data.anchorDay is number && data.anchorDay >= 1 && data.anchorDay <= 31))
+        && data.isActive is bool
+        && (!('needsReview' in data) || data.needsReview is bool)
+        && isOptionalString(data, 'reviewNotes', 500)
+        && isOptionalString(data, 'sourceWorksheet', 160)
+        && (!('sourceRow' in data) || data.sourceRow is number)
+        && data.createdAt is timestamp
+        && isValidId(data.createdBy)
+        && data.updatedAt is timestamp
+        && isValidId(data.updatedBy);
+    }
+
+    function isValidPMOccurrence(data) {
+      return data.keys().hasAll([
+          'occurrenceId', 'masterId', 'cycleKey', 'scheduleMonth', 'woType', 'woCat', 'frequency',
+          'woNumber', 'woDescription', 'status', 'verificationStatus', 'isArchived',
+          'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'occurrenceId', 'masterId', 'cycleKey', 'scheduleMonth', 'sectionGroup', 'woType', 'woCat',
+          'frequency', 'location', 'woNumber', 'machine', 'woDescription', 'durationMinutes',
+          'assignedMemberIds', 'assignedMembersDisplay', 'assignedUserUids',
+          'previousServiceDate', 'pendingServiceDate', 'status', 'scheduledDate', 'completedDate', 'nextServiceDate',
+          'verificationStatus', 'verifiedAt', 'verifiedBy', 'latestExecutionId',
+          'isArchived', 'needsReview', 'sourceWorksheet', 'sourceRow',
+          'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
+        ])
+        && isValidId(data.occurrenceId)
+        && isValidId(data.masterId)
+        && data.cycleKey is string && data.cycleKey.size() >= 1 && data.cycleKey.size() <= 160
+        && data.scheduleMonth is string && data.scheduleMonth.size() >= 4 && data.scheduleMonth.size() <= 10
+        && isOptionalString(data, 'sectionGroup', 160)
+        && data.woType is string && data.woType.size() >= 1 && data.woType.size() <= 24
+        && data.woCat is string && data.woCat.size() >= 1 && data.woCat.size() <= 24
+        && data.frequency in ['DAILY', 'WEEKLY', '2-WEEKLY', 'MONTHLY', '2-MONTHLY', '3-MONTHLY', '4-MONTHLY', 'YEARLY', 'UNSPECIFIED']
+        && isOptionalString(data, 'location', 64)
+        && data.woNumber is string && data.woNumber.size() >= 1 && data.woNumber.size() <= 64
+        && isOptionalString(data, 'machine', 120)
+        && data.woDescription is string && data.woDescription.size() >= 1 && data.woDescription.size() <= 500
+        && (!('durationMinutes' in data) || (data.durationMinutes is number && data.durationMinutes >= 0 && data.durationMinutes <= 10000))
+        && (!('assignedMemberIds' in data) || isBoundedStringList(data.assignedMemberIds, 20))
+        && isOptionalString(data, 'assignedMembersDisplay', 300)
+        && (!('assignedUserUids' in data) || isBoundedStringList(data.assignedUserUids, 20))
+        && isOptionalString(data, 'previousServiceDate', 20)
+        && isOptionalString(data, 'pendingServiceDate', 20)
+        && data.status in ['PEN', 'SCH', 'COM', 'UNCLASSIFIED']
+        && isOptionalString(data, 'scheduledDate', 20)
+        && isOptionalString(data, 'completedDate', 20)
+        && isOptionalString(data, 'nextServiceDate', 20)
+        && data.verificationStatus in ['NOT_SUBMITTED', 'SUBMITTED', 'UNDER_REVIEW', 'VERIFIED', 'RETURNED']
+        && (!('verifiedAt' in data) || data.verifiedAt is timestamp)
+        && isOptionalString(data, 'verifiedBy', 128)
+        && isOptionalString(data, 'latestExecutionId', 128)
+        && data.isArchived is bool
+        && (!('needsReview' in data) || data.needsReview is bool)
+        && isOptionalString(data, 'sourceWorksheet', 160)
+        && (!('sourceRow' in data) || data.sourceRow is number)
+        && data.createdAt is timestamp
+        && isValidId(data.createdBy)
+        && data.updatedAt is timestamp
+        && isValidId(data.updatedBy);
+    }
+
+    function isValidExecutionRecord(data) {
+      return data.keys().hasAll(['executionId', 'occurrenceId', 'masterId', 'loggedByUid', 'workCarriedOut', 'submittedForVerification', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'executionId', 'occurrenceId', 'masterId', 'performedByPersonnelIds', 'performedByDisplay',
+          'loggedByUid', 'actualCompletionDate', 'actualStartTime', 'actualFinishTime',
+          'actualLabourHours', 'workCarriedOut', 'inspectionFindings', 'remarks',
+          'submittedForVerification', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.executionId)
+        && isValidId(data.occurrenceId)
+        && isValidId(data.masterId)
+        && (!('performedByPersonnelIds' in data) || isBoundedStringList(data.performedByPersonnelIds, 20))
+        && isOptionalString(data, 'performedByDisplay', 300)
+        && isValidId(data.loggedByUid)
+        && isOptionalString(data, 'actualCompletionDate', 20)
+        && isOptionalString(data, 'actualStartTime', 20)
+        && isOptionalString(data, 'actualFinishTime', 20)
+        && (!('actualLabourHours' in data) || (data.actualLabourHours is number && data.actualLabourHours >= 0 && data.actualLabourHours <= 500))
+        && data.workCarriedOut is string && data.workCarriedOut.size() <= 2000
+        && isOptionalString(data, 'inspectionFindings', 2000)
+        && isOptionalString(data, 'remarks', 1000)
+        && data.submittedForVerification is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVerificationRecord(data) {
+      return data.keys().hasAll(['verificationId', 'occurrenceId', 'action', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
+        && data.keys().hasOnly(['verificationId', 'occurrenceId', 'executionId', 'action', 'actorUid', 'actorName', 'actorRole', 'comments', 'createdAt'])
+        && isValidId(data.verificationId)
+        && isValidId(data.occurrenceId)
+        && isOptionalString(data, 'executionId', 128)
+        && data.action in ['SUBMITTED', 'UNDER_REVIEW', 'VERIFIED', 'RETURNED']
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 40
+        && isOptionalString(data, 'comments', 1000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAttachment(data) {
+      return data.keys().hasAll(['attachmentId', 'occurrenceId', 'fileName', 'storagePath', 'downloadUrl', 'uploadedByUid', 'createdAt'])
+        && data.keys().hasOnly(['attachmentId', 'occurrenceId', 'fileName', 'contentType', 'sizeBytes', 'storagePath', 'downloadUrl', 'uploadedByUid', 'uploadedByName', 'createdAt'])
+        && isValidId(data.attachmentId)
+        && isValidId(data.occurrenceId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255
+        && isOptionalString(data, 'contentType', 120)
+        && (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 52428800))
+        && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 500
+        && data.downloadUrl is string && data.downloadUrl.size() >= 1 && data.downloadUrl.size() <= 1000
+        && isValidId(data.uploadedByUid)
+        && isOptionalString(data, 'uploadedByName', 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['notificationId', 'eventKey', 'type', 'title', 'message', 'targetRoles', 'isRead', 'createdAt'])
+        && data.keys().hasOnly(['notificationId', 'eventKey', 'type', 'title', 'message', 'occurrenceId', 'recipientUid', 'targetRoles', 'isRead', 'createdAt'])
+        && isValidId(data.notificationId)
+        && data.eventKey is string && data.eventKey.size() >= 1 && data.eventKey.size() <= 200
+        && data.type in ['DUE_TODAY', 'UPCOMING', 'OVERDUE', 'ASSIGNED', 'REASSIGNED', 'SUBMITTED', 'RETURNED', 'VERIFIED']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 500
+        && isOptionalString(data, 'occurrenceId', 128)
+        && isOptionalString(data, 'recipientUid', 128)
+        && isBoundedStringList(data.targetRoles, 10)
+        && data.isRead is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidImportHistory(data) {
+      return data.keys().hasAll(['importId', 'fileName', 'scheduleMonth', 'importedMasterCount', 'importedOccurrenceCount', 'importedByUid', 'createdAt'])
+        && data.keys().hasOnly([
+          'importId', 'fileName', 'scheduleMonth', 'identifiedCount', 'importedMasterCount',
+          'importedOccurrenceCount', 'reviewCount', 'duplicateCandidateCount', 'missingInfoCount',
+          'errorCount', 'importedByUid', 'importedByName', 'createdAt'
+        ])
+        && isValidId(data.importId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255
+        && data.scheduleMonth is string && data.scheduleMonth.size() >= 4 && data.scheduleMonth.size() <= 10
+        && (!('identifiedCount' in data) || data.identifiedCount is number)
+        && data.importedMasterCount is number
+        && data.importedOccurrenceCount is number
+        && (!('reviewCount' in data) || data.reviewCount is number)
+        && (!('duplicateCandidateCount' in data) || data.duplicateCandidateCount is number)
+        && (!('missingInfoCount' in data) || data.missingInfoCount is number)
+        && (!('errorCount' in data) || data.errorCount is number)
+        && isValidId(data.importedByUid)
+        && isOptionalString(data, 'importedByName', 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['logId', 'actorUid', 'actorName', 'action', 'recordType', 'recordId', 'createdAt'])
+        && data.keys().hasOnly(['logId', 'actorUid', 'actorName', 'action', 'recordType', 'recordId', 'recordRef', 'previousValue', 'newValue', 'createdAt'])
+        && isValidId(data.logId)
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.recordType is string && data.recordType.size() >= 1 && data.recordType.size() <= 40
+        && data.recordId is string && data.recordId.size() >= 1 && data.recordId.size() <= 128
+        && isOptionalString(data, 'recordRef', 160)
+        && isOptionalString(data, 'previousValue', 2000)
+        && isOptionalString(data, 'newValue', 2000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSystemSettings(data) {
+      return data.keys().hasAll(['settingId', 'workingDayAdjustmentEnabled', 'workWeekDays', 'shiftPolicy', 'requireManagerApproval', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['settingId', 'workingDayAdjustmentEnabled', 'workWeekDays', 'shiftPolicy', 'holidays', 'requireManagerApproval', 'defaultDurations', 'updatedAt', 'updatedBy'])
+        && isValidId(data.settingId)
+        && data.workingDayAdjustmentEnabled is bool
+        && data.workWeekDays is list && data.workWeekDays.size() <= 7
+        && data.shiftPolicy in ['NEXT_WORKING_DAY', 'PREVIOUS_WORKING_DAY']
+        && (!('holidays' in data) || isBoundedStringList(data.holidays, 100))
+        && data.requireManagerApproval is bool
+        && (!('defaultDurations' in data) || data.defaultDurations is map)
+        && data.updatedAt is timestamp
+        && isValidId(data.updatedBy);
+    }
+
+    // --- Collection Rules ---
+
+    // Connection test doc
+    match /test/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+    }
+
+    // Users (Operational Profile + Isolated PII)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || (isSignedIn() && request.auth.uid == userId) || isStaff());
+      allow list: if isStaff();
+      allow create: if isValidId(userId) && isSignedIn() && isValidUserProfile(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == userId
+          && incoming().uid == request.auth.uid
+          && incoming().role == (isBootstrapAdmin() ? 'ADMINISTRATOR' : 'VIEWER')
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+        )
+      );
+      allow update: if isValidId(userId) && isSignedIn() && isValidUserProfile(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == userId
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().isActive == existing().isActive
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isAdmin() || (isSignedIn() && request.auth.uid == userId));
+        allow create, update: if isValidId(userId) && isValidId(docId)
+          && (isAdmin() || (isSignedIn() && request.auth.uid == userId))
+          && isValidUserPrivate(incoming())
+          && incoming().uid == userId
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    // Personnel Register
+    match /personnel/{personnelId} {
+      allow get: if isValidId(personnelId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(personnelId) && isManagerOrPlanner() && isValidPersonnel(incoming())
+        && incoming().id == personnelId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(personnelId) && isManagerOrPlanner() && isValidPersonnel(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(personnelId) && isAdmin();
+    }
+
+    // Reference Lookups: Departments, Locations, Categories, WO Types, Frequencies
+    match /departments/{itemId} {
+      allow get: if isValidId(itemId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(itemId) && isAdmin() && isValidLookup(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId) && isAdmin() && isValidLookup(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    match /locations/{itemId} {
+      allow get: if isValidId(itemId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(itemId) && isAdmin() && isValidLookup(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId) && isAdmin() && isValidLookup(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    match /pm_categories/{itemId} {
+      allow get: if isValidId(itemId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(itemId) && isAdmin() && isValidLookup(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId) && isAdmin() && isValidLookup(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    match /work_order_types/{itemId} {
+      allow get: if isValidId(itemId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(itemId) && isAdmin() && isValidLookup(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId) && isAdmin() && isValidLookup(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    match /maintenance_frequencies/{itemId} {
+      allow get: if isValidId(itemId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(itemId) && isAdmin() && isValidLookup(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId) && isAdmin() && isValidLookup(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    // PM Master Register
+    match /pm_master/{masterId} {
+      allow get: if isValidId(masterId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(masterId) && isManagerOrPlanner() && isValidPMMaster(incoming())
+        && incoming().masterId == masterId
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(masterId) && isManagerOrPlanner() && isValidPMMaster(incoming())
+        && incoming().masterId == existing().masterId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(masterId) && isAdmin();
+    }
+
+    // PM Occurrences (Monthly Schedule, Calendar, Execution, Verification)
+    match /pm_occurrences/{occurrenceId} {
+      allow get: if isValidId(occurrenceId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(occurrenceId) && isManagerOrPlanner() && isValidPMOccurrence(incoming())
+        && incoming().occurrenceId == occurrenceId
+        && (
+          exists(/databases/$(database)/documents/pm_master/$(incoming().masterId))
+          || existsAfter(/databases/$(database)/documents/pm_master/$(incoming().masterId))
+        )
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(occurrenceId) && isSignedIn() && isValidPMOccurrence(incoming())
+        && incoming().occurrenceId == existing().occurrenceId
+        && incoming().masterId == existing().masterId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin override (can correct/archive even verified records)
+          isAdmin()
+          || (
+            // Terminal State Locking: Verified occurrences cannot be altered by non-admins
+            existing().verificationStatus != 'VERIFIED'
+            && (
+              // Action: Planner / Engineering Manager schedule, assignment, completion, or verification
+              (
+                isManagerOrPlanner()
+                && incoming().verificationStatus in ['NOT_SUBMITTED', 'SUBMITTED', 'UNDER_REVIEW', 'RETURNED', 'VERIFIED']
+              )
+              || (
+                // Action: Supervisor assignment or verification
+                isVerifier()
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'assignedMemberIds', 'assignedMembersDisplay', 'assignedUserUids',
+                  'verificationStatus', 'verifiedAt', 'verifiedBy', 'updatedAt', 'updatedBy'
+                ])
+              )
+              || (
+                // Action: Technician execution & submission (cannot self-verify)
+                isTechnicianOrAbove()
+                && incoming().verificationStatus in ['NOT_SUBMITTED', 'SUBMITTED']
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'completedDate', 'status', 'nextServiceDate', 'verificationStatus',
+                  'latestExecutionId', 'updatedAt', 'updatedBy'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(occurrenceId) && isAdmin() && existing().verificationStatus != 'VERIFIED';
+    }
+
+    // Execution Records
+    match /pm_execution_records/{executionId} {
+      allow get: if isValidId(executionId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(executionId) && isTechnicianOrAbove() && isValidExecutionRecord(incoming())
+        && incoming().executionId == executionId
+        && incoming().loggedByUid == request.auth.uid
+        && (
+          exists(/databases/$(database)/documents/pm_occurrences/$(incoming().occurrenceId))
+          || existsAfter(/databases/$(database)/documents/pm_occurrences/$(incoming().occurrenceId))
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(executionId) && isTechnicianOrAbove() && isValidExecutionRecord(incoming())
+        && incoming().executionId == existing().executionId
+        && incoming().occurrenceId == existing().occurrenceId
+        && incoming().masterId == existing().masterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isManagerOrPlanner() || existing().loggedByUid == request.auth.uid);
+      allow delete: if isValidId(executionId) && isAdmin();
+    }
+
+    // Verification History (Append-Only)
+    match /pm_verifications/{verificationId} {
+      allow get: if isValidId(verificationId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(verificationId) && isValidVerificationRecord(incoming())
+        && incoming().verificationId == verificationId
+        && incoming().actorUid == request.auth.uid
+        && (
+          exists(/databases/$(database)/documents/pm_occurrences/$(incoming().occurrenceId))
+          || existsAfter(/databases/$(database)/documents/pm_occurrences/$(incoming().occurrenceId))
+        )
+        && incoming().createdAt == request.time
+        && (
+          (incoming().action == 'SUBMITTED' && isTechnicianOrAbove())
+          || (incoming().action in ['UNDER_REVIEW', 'VERIFIED', 'RETURNED'] && isVerifier())
+        );
+      allow update, delete: if false;
+    }
+
+    // Attachments
+    match /attachments/{attachmentId} {
+      allow get: if isValidId(attachmentId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(attachmentId) && isTechnicianOrAbove() && isValidAttachment(incoming())
+        && incoming().attachmentId == attachmentId
+        && incoming().uploadedByUid == request.auth.uid
+        && exists(/databases/$(database)/documents/pm_occurrences/$(incoming().occurrenceId))
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(attachmentId) && (isAdmin() || existing().uploadedByUid == request.auth.uid);
+    }
+
+    // Notifications
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isStaff() && (
+        isManagerOrPlanner()
+        || existing().recipientUid == request.auth.uid
+        || userRoleInTargetRoles()
+      );
+      allow list: if isStaff() && (
+        isManagerOrPlanner()
+        || existing().recipientUid == request.auth.uid
+        || userRoleInTargetRoles()
+      );
+      allow create: if isValidId(notificationId) && isTechnicianOrAbove() && isValidNotification(incoming())
+        && incoming().notificationId == notificationId
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(notificationId) && isStaff() && isValidNotification(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead'])
+        && (
+          isManagerOrPlanner()
+          || existing().recipientUid == request.auth.uid
+          || userRoleInTargetRoles()
+        );
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // Import History
+    match /import_history/{importId} {
+      allow get: if isValidId(importId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(importId) && isManagerOrPlanner() && isValidImportHistory(incoming())
+        && incoming().importId == importId
+        && incoming().importedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Audit Logs (Immutable Append-Only)
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && hasRole(['ADMINISTRATOR', 'ENGINEERING_MANAGER', 'ENGINEER_PLANNER']);
+      allow list: if hasRole(['ADMINISTRATOR', 'ENGINEERING_MANAGER', 'ENGINEER_PLANNER']);
+      allow create: if isValidId(logId) && isTechnicianOrAbove() && isValidAuditLog(incoming())
+        && incoming().logId == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // System Settings
+    match /system_settings/{settingId} {
+      allow get: if isValidId(settingId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(settingId) && isAdmin() && isValidSystemSettings(incoming())
+        && incoming().settingId == settingId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && isAdmin() && isValidSystemSettings(incoming())
+        && incoming().settingId == existing().settingId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}
