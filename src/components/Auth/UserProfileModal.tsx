@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { 
   X, 
   Building, 
@@ -8,8 +8,6 @@ import {
   KeyRound,
   IdCard,
   Crown,
-  LogOut,
-  LogIn,
   Upload,
   Loader2
 } from 'lucide-react';
@@ -22,46 +20,19 @@ interface UserProfileModalProps {
 
 export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onClose }) => {
   const { 
-    currentUser,
     currentRole,
-    isFirebaseSignedIn,
     isCloudConnected,
     isSyncingCloud,
     userProfile, 
     userPermissions,
-    loginWithGoogle,
-    syncAllToCloud,
-    logout
+    syncAllToCloud
   } = useMaintenance();
-
-  const [authBusy, setAuthBusy] = useState(false);
 
   if (!isOpen) return null;
 
-  const displayEmail = userProfile?.email || currentUser?.email || 'Not signed in';
-  const displayName = userProfile?.displayName || currentUser?.displayName || 'Local Mode';
+  const displayEmail = 'Real-Time Shared Cloud Database';
+  const displayName = 'Plant Operations Workspace';
   const displayRole = (userProfile?.role || currentRole || 'admin').toUpperCase();
-
-  const handleGoogleSignIn = async () => {
-    setAuthBusy(true);
-    try {
-      await loginWithGoogle();
-    } catch {
-      // Handled via cloudError banner
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    setAuthBusy(true);
-    try {
-      await logout();
-      onClose();
-    } finally {
-      setAuthBusy(false);
-    }
-  };
 
   const permissionsList = [
     { key: 'canCreateWorkOrders', label: 'Create Planned & Breakdown Work Orders', allowed: userPermissions.canCreateWorkOrders },
@@ -139,7 +110,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
               <Cloud className="w-3.5 h-3.5 text-blue-500 shrink-0" />
               <span>Cloud Sync:</span>
               <span className="font-semibold text-slate-900">
-                {isCloudConnected ? 'Connected' : 'Local Mode'}
+                {isCloudConnected ? 'Live Online' : 'Connecting...'}
               </span>
             </div>
           </div>
@@ -175,38 +146,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ isOpen, onCl
         {/* Footer */}
         <div className="bg-slate-50 px-5 py-3 border-t border-slate-200 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 flex-wrap">
-            {isFirebaseSignedIn ? (
-              <>
-                <button
-                  type="button"
-                  disabled={authBusy || isSyncingCloud}
-                  onClick={syncAllToCloud}
-                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  {isSyncingCloud ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                  <span>{isSyncingCloud ? 'Syncing...' : 'Sync to Firebase'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={handleSignOut}
-                  className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Sign Out</span>
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={handleGoogleSignIn}
-                className="px-3 py-1.5 bg-slate-900 hover:bg-black text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                {authBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5 text-emerald-400" />}
-                <span>{authBusy ? 'Connecting...' : 'Sign In with Google'}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={isSyncingCloud}
+              onClick={syncAllToCloud}
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {isSyncingCloud ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+              <span>{isSyncingCloud ? 'Syncing...' : 'Sync to Firebase'}</span>
+            </button>
           </div>
 
           <button

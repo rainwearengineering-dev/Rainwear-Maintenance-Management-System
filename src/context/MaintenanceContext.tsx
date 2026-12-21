@@ -2,7 +2,6 @@ import React, { createContext, useContext, useState, useEffect, useMemo, useCall
 import {
   collection,
   doc,
-  getDoc,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -10,16 +9,10 @@ import {
   writeBatch
 } from 'firebase/firestore';
 import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
   type User
 } from 'firebase/auth';
 import {
   db,
-  auth,
-  googleProvider,
-  microsoftProvider,
   testConnection,
   logFirestoreWarning,
   cleanFirestoreData,
@@ -92,6 +85,7 @@ interface MaintenanceContextType {
   isFirebaseSignedIn: boolean;
   isCloudConnected: boolean;
   cloudError: string | null;
+  clearCloudError: () => void;
   isSyncingCloud: boolean;
   pendingLocalCount: number;
   loginWithGoogle: () => Promise<void>;
@@ -388,86 +382,20 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     };
   }, []);
 
-  const canWriteCloud = isOnline && isFirebaseSignedIn && isCloudProfileReady && Boolean(auth.currentUser);
+  const canWriteCloud = isOnline;
 
-  // Firebase Auth Listener
+  // Direct Cloud Database Initialization (No Sign-In Required)
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setIsAuthReady(true);
-      if (user) {
-        setIsFirebaseSignedIn(true);
-        setIsCloudProfileReady(false);
-        setCurrentUser(user);
-        setCloudError(null);
-        testConnection();
-
-        const safeUid = user.uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
-        try {
-          const userRef = doc(db, 'users', safeUid);
-          const snap = await getDoc(userRef);
-
-          if (snap.exists()) {
-            const remoteData = snap.data() as UserProfile;
-            const resolvedRole: UserRole = remoteData.role || 'manager';
-            const activeProfile: UserProfile = {
-              ...remoteData,
-              uid: safeUid,
-              email: remoteData.email || user.email || '',
-              displayName: remoteData.displayName || user.displayName || 'User',
-              role: resolvedRole,
-              lastLogin: new Date().toISOString(),
-              permissions: getRolePermissions(resolvedRole)
-            };
-            // Ensure Firestore user doc actually carries a valid role for security rules
-            if (!remoteData.role) {
-              await setDoc(userRef, cleanFirestoreData(activeProfile), { merge: true });
-            }
-            setUserProfile(activeProfile);
-            setCurrentRoleState(resolvedRole);
-            saveStorage(STORAGE_KEYS.USER_SESSION, activeProfile);
-            saveStorage(STORAGE_KEYS.ROLE, resolvedRole);
-          } else {
-            const activeProfile: UserProfile = {
-              uid: safeUid,
-              email: user.email || '',
-              displayName: user.displayName || user.email?.split('@')[0] || 'Staff Member',
-              role: 'manager',
-              department: 'Engineering',
-              employeeId: safeUid.slice(0, 8).toUpperCase(),
-              isActive: true,
-              lastLogin: new Date().toISOString(),
-              provider: user.providerData?.[0]?.providerId || 'google.com',
-              permissions: getRolePermissions('manager')
-            };
-            await setDoc(userRef, cleanFirestoreData(activeProfile));
-            setUserProfile(activeProfile);
-            setCurrentRoleState('manager');
-            saveStorage(STORAGE_KEYS.USER_SESSION, activeProfile);
-            saveStorage(STORAGE_KEYS.ROLE, 'manager');
-          }
-          setIsCloudProfileReady(true);
-          setIsCloudConnected(true);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          setIsCloudProfileReady(false);
-          setCloudError(`Cloud profile sync failed: ${message}`);
-          logFirestoreWarning(err, OperationType.GET, `users/${safeUid}`);
-        }
-      } else {
-        setIsFirebaseSignedIn(false);
-        setIsCloudProfileReady(false);
-        setIsCloudConnected(false);
-        setCloudEmptyHold(false);
-        setPendingLocalCount(0);
-        setCurrentUser(SYSTEM_ADMIN_USER);
-        const savedProfile = loadStorage<UserProfile | null>(STORAGE_KEYS.USER_SESSION, null);
-        setUserProfile(savedProfile || SYSTEM_ADMIN_PROFILE);
-        const savedRole = loadStorage<UserRole>(STORAGE_KEYS.ROLE, 'admin');
-        setCurrentRoleState(savedRole);
-      }
-    });
-
-    return () => unsubscribe();
+    setIsAuthReady(true);
+    setIsFirebaseSignedIn(true);
+    setIsCloudProfileReady(true);
+    setCurrentUser(SYSTEM_ADMIN_USER);
+    setCloudError(null);
+    const savedProfile = loadStorage<UserProfile | null>(STORAGE_KEYS.USER_SESSION, null);
+    setUserProfile(savedProfile || SYSTEM_ADMIN_PROFILE);
+    const savedRole = loadStorage<UserRole>(STORAGE_KEYS.ROLE, 'admin');
+    setCurrentRoleState(savedRole);
+    testConnection();
   }, []);
 
   // Snapshot refs so listeners can safely avoid wiping unsynced local records
@@ -482,9 +410,8 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     tools.length +
     technicians.length;
 
-  // Real-Time Firestore Listeners when Firebase signed in
+  // Real-Time Firestore Listeners (Always Active, Any User Anywhere)
   useEffect(() => {
-    if (!isFirebaseSignedIn) return;
     let isMounted = true;
     const unsubs: (() => void)[] = [];
     const seenPrimary = { workOrders: false, equipment: false, pmSchedules: false };
@@ -622,35 +549,17 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
       isMounted = false;
       unsubs.forEach(u => u());
     };
-  }, [isFirebaseSignedIn]);
+  }, []);
 
-  // Auth Actions
+  // No-op auth compatibility handlers (authentication disabled for direct cloud sync)
   const loginWithGoogle = async () => {
     setCloudError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err: any) {
-      const code = err?.code || '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        return;
-      }
-      if (code === 'auth/popup-blocked') {
-        setCloudError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
-      } else if (code === 'auth/unauthorized-domain') {
-        setCloudError('This web domain is not yet authorized in Firebase Auth settings.');
-      } else {
-        setCloudError(err?.message || 'Google sign-in failed. Please try again.');
-      }
-      throw err;
-    }
+    setIsFirebaseSignedIn(true);
+    setIsCloudProfileReady(true);
   };
 
   const loginWithMicrosoft = async (role: UserRole = 'manager') => {
-    try {
-      await signInWithPopup(auth, microsoftProvider);
-    } catch {
-      await loginWithMicrosoftAccount('nipuna@rainwear.lk', 'Nipuna (Administrator)', role, 'Plant Operations');
-    }
+    await loginWithMicrosoftAccount('workspace@rainwear.lk', 'Workspace User', role, 'Plant Operations');
   };
 
   const dismissPendingLocalUpload = () => {
@@ -701,24 +610,9 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     };
     setUserProfile(updated);
     saveStorage(STORAGE_KEYS.USER_SESSION, updated);
-
-    if (canWriteCloud && auth.currentUser?.uid) {
-      // Security rules forbid non-admins from self-promoting to admin
-      if (newRole !== 'admin' || userProfile?.role === 'admin') {
-        const safeUid = sanitizeDocId(auth.currentUser.uid);
-        updateDoc(doc(db, 'users', safeUid), {
-          role: newRole,
-          updatedAt: new Date().toISOString()
-        }).catch(err => logFirestoreWarning(err, OperationType.UPDATE, `users/${safeUid}`));
-      }
-    }
   };
 
   const logout = async () => {
-    await signOut(auth).catch(() => {});
-    setIsFirebaseSignedIn(false);
-    setIsCloudProfileReady(false);
-    setIsCloudConnected(false);
     setCurrentUser(SYSTEM_ADMIN_USER);
     setUserProfile(SYSTEM_ADMIN_PROFILE);
     setCurrentRoleState('admin');
@@ -1771,7 +1665,7 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const syncAllToCloud = async () => {
     if (!canWriteCloud) {
-      setCloudError('Sign in with Google first (and wait for profile sync) before syncing records to Firebase.');
+      setCloudError('You are currently offline. Reconnect to sync records to Firebase.');
       return;
     }
     setIsSyncingCloud(true);
@@ -1906,6 +1800,7 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
         isFirebaseSignedIn,
         isCloudConnected,
         cloudError,
+        clearCloudError: () => setCloudError(null),
         isSyncingCloud,
         pendingLocalCount,
         loginWithGoogle,

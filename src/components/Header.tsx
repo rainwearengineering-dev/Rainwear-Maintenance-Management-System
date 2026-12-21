@@ -233,14 +233,14 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Cloud / Role Badge */}
           <div className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold shadow-xs border ${
-            isFirebaseSignedIn && isCloudConnected
+            isCloudConnected
               ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
               : 'bg-amber-50 border-amber-300 text-amber-800'
           }`}>
-            <span className={`w-2 h-2 rounded-full ${isFirebaseSignedIn && isCloudConnected ? 'bg-emerald-600' : 'bg-amber-500'}`} />
-            <span>{isFirebaseSignedIn && isCloudConnected ? 'Cloud Live' : 'Local Mode'}</span>
+            <span className={`w-2 h-2 rounded-full ${isCloudConnected ? 'bg-emerald-600' : 'bg-amber-500'}`} />
+            <span>{isCloudConnected ? 'Cloud Live' : 'Connecting...'}</span>
             <span className={`hidden sm:inline text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
-              isFirebaseSignedIn && isCloudConnected
+              isCloudConnected
                 ? 'text-emerald-700 bg-emerald-100'
                 : 'text-amber-700 bg-amber-100'
             }`}>
@@ -248,21 +248,21 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           </div>
 
-          {/* Account Profile Button */}
+          {/* Workspace Cloud Settings Button */}
           <button
             onClick={() => setShowProfileModal(true)}
             className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium shadow-xs transition-colors cursor-pointer"
-            title={isFirebaseSignedIn ? 'Connected Firebase Account & Sync' : 'Sign in to link Firebase Database'}
+            title="Real-Time Firebase Cloud Sync & Workspace Settings"
           >
             <div className="w-6 h-6 rounded bg-emerald-500 text-white flex items-center justify-center text-xs font-bold shadow-xs">
-              {(userProfile?.displayName || currentUser?.displayName || 'U').charAt(0).toUpperCase()}
+              W
             </div>
             <div className="hidden md:flex flex-col text-left leading-none">
               <span className="font-bold text-white text-[11px] max-w-[120px] truncate">
-                {isFirebaseSignedIn ? (userProfile?.displayName || currentUser?.displayName || 'Connected') : 'Sign In'}
+                Workspace
               </span>
               <span className="text-[10px] text-slate-300 max-w-[140px] truncate">
-                {isFirebaseSignedIn ? (userProfile?.email || currentUser?.email || '') : 'Link Firebase DB'}
+                {isCloudConnected ? 'Real-Time Cloud' : 'Syncing Cloud...'}
               </span>
             </div>
           </button>

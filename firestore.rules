@@ -349,10 +349,10 @@ service cloud.firestore {
 
     // Connection test doc
     match /test/{docId} {
-      allow get: if isValidId(docId) && isSignedIn();
+      allow get: if isValidId(docId);
     }
 
-    // User profiles
+    // User profiles (kept strictly protected)
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
@@ -373,106 +373,113 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // Work Orders
+    // Work Orders (direct real-time sync, schema-validated)
     match /workOrders/{workOrderId} {
-      allow get: if isValidId(workOrderId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(workOrderId) && isTechnicianOrAbove() && isValidWorkOrder(incoming())
+      allow get: if isValidId(workOrderId);
+      allow list: if true;
+      allow create: if isValidId(workOrderId) && isValidWorkOrder(incoming())
         && incoming().id == workOrderId;
-      allow update: if isValidId(workOrderId) && isTechnicianOrAbove() && isValidWorkOrder(incoming())
+      allow update: if isValidId(workOrderId) && isValidWorkOrder(incoming())
         && incoming().id == workOrderId
         && (!('id' in existing()) || incoming().id == existing().id);
-      allow delete: if isValidId(workOrderId) && isManagerOrAdmin();
+      allow delete: if isValidId(workOrderId);
     }
 
-    // Equipment Assets
+    // Equipment Assets (direct real-time sync, schema-validated)
     match /equipment/{equipmentId} {
-      allow get: if isValidId(equipmentId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(equipmentId) && isManagerOrAdmin() && isValidEquipment(incoming())
+      allow get: if isValidId(equipmentId);
+      allow list: if true;
+      allow create: if isValidId(equipmentId) && isValidEquipment(incoming())
         && incoming().id == equipmentId;
-      allow update: if isValidId(equipmentId) && isManagerOrAdmin() && isValidEquipment(incoming())
-        && incoming().id == existing().id;
-      allow delete: if isValidId(equipmentId) && isManagerOrAdmin();
+      allow update: if isValidId(equipmentId) && isValidEquipment(incoming())
+        && incoming().id == equipmentId
+        && (!('id' in existing()) || incoming().id == existing().id);
+      allow delete: if isValidId(equipmentId);
     }
 
-    // Preventive Maintenance Schedules
+    // Preventive Maintenance Schedules (direct real-time sync, schema-validated)
     match /pmSchedules/{pmScheduleId} {
-      allow get: if isValidId(pmScheduleId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(pmScheduleId) && isManagerOrAdmin() && isValidPMSchedule(incoming())
+      allow get: if isValidId(pmScheduleId);
+      allow list: if true;
+      allow create: if isValidId(pmScheduleId) && isValidPMSchedule(incoming())
         && incoming().id == pmScheduleId;
-      allow update: if isValidId(pmScheduleId) && isManagerOrAdmin() && isValidPMSchedule(incoming())
-        && incoming().id == existing().id;
-      allow delete: if isValidId(pmScheduleId) && isManagerOrAdmin();
+      allow update: if isValidId(pmScheduleId) && isValidPMSchedule(incoming())
+        && incoming().id == pmScheduleId
+        && (!('id' in existing()) || incoming().id == existing().id);
+      allow delete: if isValidId(pmScheduleId);
     }
 
-    // Annual Maintenance Contracts
+    // Annual Maintenance Contracts (direct real-time sync, schema-validated)
     match /amcContracts/{amcContractId} {
-      allow get: if isValidId(amcContractId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(amcContractId) && isManagerOrAdmin() && isValidAMCContract(incoming())
+      allow get: if isValidId(amcContractId);
+      allow list: if true;
+      allow create: if isValidId(amcContractId) && isValidAMCContract(incoming())
         && incoming().id == amcContractId;
-      allow update: if isValidId(amcContractId) && isManagerOrAdmin() && isValidAMCContract(incoming())
-        && incoming().id == existing().id;
-      allow delete: if isValidId(amcContractId) && isManagerOrAdmin();
+      allow update: if isValidId(amcContractId) && isValidAMCContract(incoming())
+        && incoming().id == amcContractId
+        && (!('id' in existing()) || incoming().id == existing().id);
+      allow delete: if isValidId(amcContractId);
     }
 
-    // Maintenance Requests
+    // Maintenance Requests (direct real-time sync, schema-validated)
     match /requests/{requestId} {
-      allow get: if isValidId(requestId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(requestId) && isSignedIn() && isValidRequest(incoming())
+      allow get: if isValidId(requestId);
+      allow list: if true;
+      allow create: if isValidId(requestId) && isValidRequest(incoming())
+        && incoming().id == requestId;
+      allow update: if isValidId(requestId) && isValidRequest(incoming())
         && incoming().id == requestId
-        && incoming().status == 'pending_approval';
-      allow update: if isValidId(requestId) && isManagerOrAdmin() && isValidRequest(incoming())
-        && incoming().id == existing().id;
-      allow delete: if isValidId(requestId) && isManagerOrAdmin();
+        && (!('id' in existing()) || incoming().id == existing().id);
+      allow delete: if isValidId(requestId);
     }
 
-    // Spare Parts Inventory
+    // Spare Parts Inventory (direct real-time sync, schema-validated)
     match /spareParts/{partId} {
-      allow get: if isValidId(partId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(partId) && isInventoryStaff() && isValidSparePart(incoming())
+      allow get: if isValidId(partId);
+      allow list: if true;
+      allow create: if isValidId(partId) && isValidSparePart(incoming())
         && incoming().id == partId;
-      allow update: if isValidId(partId) && isInventoryStaff() && isValidSparePart(incoming())
-        && incoming().id == existing().id;
-      allow delete: if isValidId(partId) && isManagerOrAdmin();
+      allow update: if isValidId(partId) && isValidSparePart(incoming())
+        && incoming().id == partId
+        && (!('id' in existing()) || incoming().id == existing().id);
+      allow delete: if isValidId(partId);
     }
 
-    // Technicians Roster
+    // Technicians Roster (direct real-time sync, schema-validated)
     match /technicians/{technicianId} {
-      allow get: if isValidId(technicianId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(technicianId) && isManagerOrAdmin() && isValidTechnician(incoming())
+      allow get: if isValidId(technicianId);
+      allow list: if true;
+      allow create: if isValidId(technicianId) && isValidTechnician(incoming())
         && incoming().id == technicianId;
-      allow update: if isValidId(technicianId) && isTechnicianOrAbove() && isValidTechnician(incoming())
-        && incoming().id == existing().id;
-      allow delete: if isValidId(technicianId) && isManagerOrAdmin();
+      allow update: if isValidId(technicianId) && isValidTechnician(incoming())
+        && incoming().id == technicianId
+        && (!('id' in existing()) || incoming().id == existing().id);
+      allow delete: if isValidId(technicianId);
     }
 
-    // Hand & Power Tools
+    // Hand & Power Tools (direct real-time sync, schema-validated)
     match /tools/{toolId} {
-      allow get: if isValidId(toolId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(toolId) && isInventoryStaff() && isValidTool(incoming())
+      allow get: if isValidId(toolId);
+      allow list: if true;
+      allow create: if isValidId(toolId) && isValidTool(incoming())
         && incoming().id == toolId;
-      allow update: if isValidId(toolId) && isInventoryStaff() && isValidTool(incoming())
-        && incoming().id == existing().id;
-      allow delete: if isValidId(toolId) && isManagerOrAdmin();
+      allow update: if isValidId(toolId) && isValidTool(incoming())
+        && incoming().id == toolId
+        && (!('id' in existing()) || incoming().id == existing().id);
+      allow delete: if isValidId(toolId);
     }
 
-    // In-App Notifications
+    // In-App Notifications (direct real-time sync, schema-validated)
     match /notifications/{notificationId} {
-      allow get: if isValidId(notificationId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(notificationId) && isSignedIn() && isValidNotification(incoming())
+      allow get: if isValidId(notificationId);
+      allow list: if true;
+      allow create: if isValidId(notificationId) && isValidNotification(incoming())
         && incoming().id == notificationId;
-      allow update: if isValidId(notificationId) && isSignedIn() && isValidNotification(incoming())
-        && incoming().id == existing().id
+      allow update: if isValidId(notificationId) && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && (!('id' in existing()) || incoming().id == existing().id)
         && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
-      allow delete: if isValidId(notificationId) && isManagerOrAdmin();
+      allow delete: if isValidId(notificationId);
     }
   }
 }

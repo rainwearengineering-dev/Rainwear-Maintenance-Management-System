@@ -207,18 +207,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-bold text-white truncate">
-                  {isFirebaseSignedIn ? (userProfile?.displayName || currentUser?.displayName || 'Connected User') : 'Local Mode'}
+                  Real-Time Cloud
                 </span>
                 <span className={`text-[9px] px-1.5 py-0.2 rounded border font-semibold ${
-                  isFirebaseSignedIn && isCloudConnected
+                  isCloudConnected
                     ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
                     : 'bg-amber-950 text-amber-400 border-amber-800'
                 }`}>
-                  {isFirebaseSignedIn && isCloudConnected ? 'CLOUD' : 'LOCAL'}
+                  {isCloudConnected ? 'LIVE' : 'SYNC'}
                 </span>
               </div>
               <p className="text-[10px] text-slate-400 truncate">
-                {isFirebaseSignedIn ? (userProfile?.email || currentUser?.email || '') : 'Click to link Firebase DB'}
+                {isCloudConnected ? 'Firebase synced online' : 'Connecting to Firebase...'}
               </p>
             </div>
           </button>
