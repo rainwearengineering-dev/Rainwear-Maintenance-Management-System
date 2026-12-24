@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { MaintenanceProvider, useMaintenance } from './context/MaintenanceContext';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
+import { WeeklyMaintenanceSchedule } from './components/Dashboard/WeeklyMaintenanceSchedule';
 import { WorkOrderList } from './components/WorkOrders/WorkOrderList';
 import { WorkOrderDetailModal } from './components/WorkOrders/WorkOrderDetailModal';
 import { CreateWorkOrderModal } from './components/WorkOrders/CreateWorkOrderModal';
@@ -24,7 +25,7 @@ const MainAppContent: React.FC = () => {
     dismissPendingLocalUpload,
   } = useMaintenance();
 
-  const [activeTab, setActiveTab] = useState<string>('workorders');
+  const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [selectedWorkOrder, setSelectedWorkOrder] = useState<WorkOrder | null>(null);
   const [isCreateWOOpen, setIsCreateWOOpen] = useState<boolean>(false);
   const [editingWO, setEditingWO] = useState<WorkOrder | null>(null);
@@ -128,7 +129,7 @@ const MainAppContent: React.FC = () => {
         )}
 
         {/* Primary Page Canvas */}
-        <main className={`flex-1 overflow-y-auto overflow-x-hidden max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 ${isCreateWOOpen ? 'pt-2 pb-3 overflow-hidden flex flex-col' : 'py-6'}`}>
+        <main className={`flex-1 overflow-y-auto overflow-x-hidden ${activeTab === 'dashboard' && !isCreateWOOpen ? 'max-w-full' : 'max-w-7xl'} w-full mx-auto px-4 sm:px-6 lg:px-8 ${isCreateWOOpen ? 'pt-2 pb-3 overflow-hidden flex flex-col' : 'py-6'}`}>
           {isCreateWOOpen ? (
             <CreateWorkOrderModal 
               key={editingWO ? `edit-${editingWO.id}` : `create-wo-${createSessionKey}`}
@@ -141,6 +142,13 @@ const MainAppContent: React.FC = () => {
             />
           ) : (
             <>
+              {activeTab === 'dashboard' && (
+                <WeeklyMaintenanceSchedule
+                  onSelectWorkOrder={(wo) => setSelectedWorkOrder(wo)}
+                  onOpenCreateModal={handleOpenCreateModal}
+                />
+              )}
+
               {activeTab === 'workorders' && (
                 <WorkOrderList 
                   onSelectWorkOrder={(wo) => setSelectedWorkOrder(wo)}

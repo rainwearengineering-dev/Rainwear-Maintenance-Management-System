@@ -30,7 +30,9 @@
         "equipmentLocation": { "type": "string", "maxLength": 160 },
         "priority": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
         "type": { "type": "string", "enum": ["corrective", "preventive", "emergency", "amc_service", "inspection"] },
-        "status": { "type": "string", "enum": ["draft", "scheduled", "in_progress", "on_hold", "completed", "closed"] }
+        "status": { "type": "string", "enum": ["draft", "scheduled", "in_progress", "on_hold", "completed", "closed"] },
+        "dispatchedAt": { "type": "string", "maxLength": 40 },
+        "dispatchedMonth": { "type": "string", "maxLength": 10 }
       },
       "required": ["id", "code", "title", "status", "priority", "type"]
     },
@@ -55,7 +57,10 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "code": { "type": "string", "minLength": 1, "maxLength": 64 },
         "title": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "frequency": { "type": "string", "enum": ["daily", "weekly", "bi-weekly", "monthly", "quarterly", "semi-annual", "annually", "meter_hours"] }
+        "frequency": { "type": "string", "enum": ["daily", "weekly", "bi-weekly", "monthly", "quarterly", "semi-annual", "annually", "meter_hours"] },
+        "lastDispatchedMonth": { "type": "string", "maxLength": 10 },
+        "lastDispatchedDate": { "type": "string", "maxLength": 40 },
+        "activeWorkOrderId": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "code", "title", "frequency"]
     },

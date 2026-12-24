@@ -423,7 +423,7 @@ export const WorkOrderList: React.FC<WorkOrderListProps> = ({
         key={wo.id}
         id={`work-order-row-${wo.id}`}
         onClick={() => onSelectWorkOrder(wo)}
-        className="min-h-[41px] xl:h-[41px] px-4 py-0.5 hover:bg-slate-50 transition-colors cursor-pointer grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1 items-center content-center w-full"
+        className="min-h-[41px] xl:h-[41px] px-4 py-0.5 hover:bg-slate-50 transition-colors cursor-default grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1 items-center content-center w-full"
       >
         {/* Title, Equipment & Location Details */}
         <div className="col-span-1 xl:col-start-1 xl:row-start-1 xl:row-span-2 space-y-0.5 xl:h-[35.5px] flex flex-col justify-center w-full max-w-[775px] min-w-0 self-center font-sans">
@@ -435,7 +435,7 @@ export const WorkOrderList: React.FC<WorkOrderListProps> = ({
               |
             </span>
             <h3 className="h-[18px] inline-flex items-center font-sans font-bold text-[12px] text-slate-900 tracking-tight leading-none">
-              {wo.title}
+              {wo.title.replace(/^\[PM\]\s*/i, '')}
             </h3>
           </div>
 

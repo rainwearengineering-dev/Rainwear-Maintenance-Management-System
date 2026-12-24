@@ -17,3 +17,17 @@ body {
 .font-sans {
   font-family: 'Calibri Light', Calibri, 'Segoe UI Light', 'Segoe UI', Candara, -apple-system, BlinkMacSystemFont, sans-serif !important;
 }
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href] {
+    cursor: pointer;
+  }
+}
+
+button:disabled,
+[role="button"][aria-disabled="true"] {
+  cursor: not-allowed;
+}
+

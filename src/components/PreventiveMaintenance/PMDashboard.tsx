@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   CalendarClock, 
   ShieldCheck, 
@@ -26,7 +26,8 @@ import {
   X,
   RotateCcw,
   FlaskConical,
-  Package
+  Package,
+  Loader2
 } from 'lucide-react';
 import { useMaintenance } from '../../context/MaintenanceContext';
 import {
@@ -37,8 +38,10 @@ import {
   PMSegregationKey,
   getPMSegregation,
   comparePMSchedulesAscending,
-  getLocalTodayYMD,
-  computePMScheduleMetrics
+  getColomboDateParts,
+  computePMScheduleMetrics,
+  computePMDispatchButtonState,
+  PMDispatchStatusKey
 } from '../../types';
 import { CreatePMModal } from './CreatePMModal';
 import { CreateAMCModal } from './CreateAMCModal';
@@ -65,7 +68,7 @@ export const PMDashboard: React.FC<PMDashboardProps> = ({
     workOrders,
     amcContracts, 
     equipment,
-    triggerPMWorkOrder, 
+    dispatchPMWorkOrder, 
     recordAMCVisit, 
     deletePMSchedule,
     currentRole
@@ -150,7 +153,11 @@ export const PMDashboard: React.FC<PMDashboardProps> = ({
   const [segregationFilter, setSegregationFilter] = useState<'all' | PMSegregationKey>('all');
   const [equipmentFilter, setEquipmentFilter] = useState<string>('all');
   const [showFilterDialog, setShowFilterDialog] = useState<boolean>(false);
-  const [justTriggeredId, setJustTriggeredId] = useState<string | null>(null);
+  const [pmToDispatch, setPmToDispatch] = useState<PreventiveMaintenance | null>(null);
+  const [dispatchScheduledDate, setDispatchScheduledDate] = useState<string>('');
+  const [isDispatching, setIsDispatching] = useState<boolean>(false);
+  const [dispatchError, setDispatchError] = useState<string | null>(null);
+  const [colomboNow, setColomboNow] = useState<Date>(() => new Date());
   const [expandedSections, setExpandedSections] = useState<Record<PMSegregationKey, boolean>>({
     amc: true,
     w01: true,
@@ -164,7 +171,22 @@ export const PMDashboard: React.FC<PMDashboardProps> = ({
     other: 'all',
   });
 
-  const todayStr = useMemo(() => getLocalTodayYMD(), []);
+  // Automatically refresh Asia/Colombo calendar date/month boundary without extra Firestore reads
+  useEffect(() => {
+    const syncClock = () => setColomboNow(new Date());
+    const timer = window.setInterval(syncClock, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncClock();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  const colomboParts = useMemo(() => getColomboDateParts(colomboNow), [colomboNow]);
+  const todayStr = colomboParts.ymd;
 
   const pmMetricsById = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computePMScheduleMetrics>>();
@@ -173,6 +195,14 @@ export const PMDashboard: React.FC<PMDashboardProps> = ({
     }
     return map;
   }, [pmSchedules, workOrders, todayStr]);
+
+  const pmDispatchStateById = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computePMDispatchButtonState>>();
+    for (const pm of pmSchedules) {
+      map.set(pm.id, computePMDispatchButtonState(pm, workOrders, colomboNow));
+    }
+    return map;
+  }, [pmSchedules, workOrders, colomboNow]);
 
   const toggleSection = (key: PMSegregationKey) => {
     setExpandedSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -285,11 +315,57 @@ export const PMDashboard: React.FC<PMDashboardProps> = ({
     return groups;
   }, [filteredPM]);
 
-  const handleTriggerWorkOrder = (pmId: string) => {
-    const newWO = triggerPMWorkOrder(pmId);
-    if (newWO) {
-      setJustTriggeredId(pmId);
-      setTimeout(() => setJustTriggeredId(null), 3000);
+  const openDispatchDialog = (pm: PreventiveMaintenance) => {
+    const dispatchState = pmDispatchStateById.get(pm.id) || computePMDispatchButtonState(pm, workOrders, colomboNow);
+    if (dispatchState.disabled) return;
+    const metrics = pmMetricsById.get(pm.id);
+    const defaultDate = metrics?.nextServiceDate && metrics.nextServiceDate >= todayStr
+      ? metrics.nextServiceDate
+      : todayStr;
+    setPmToDispatch(pm);
+    setDispatchScheduledDate(defaultDate);
+    setDispatchError(null);
+  };
+
+  const closeDispatchDialog = () => {
+    if (isDispatching) return;
+    setPmToDispatch(null);
+    setDispatchScheduledDate('');
+    setDispatchError(null);
+  };
+
+  const handleConfirmDispatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pmToDispatch || !dispatchScheduledDate || isDispatching) return;
+    setIsDispatching(true);
+    setDispatchError(null);
+    try {
+      await dispatchPMWorkOrder(pmToDispatch.id, dispatchScheduledDate);
+      setPmToDispatch(null);
+      setDispatchScheduledDate('');
+    } catch (err) {
+      setDispatchError(err instanceof Error ? err.message : 'Failed to dispatch PM work order. Please try again.');
+    } finally {
+      setIsDispatching(false);
+    }
+  };
+
+  const getDispatchButtonClasses = (statusKey: PMDispatchStatusKey): string => {
+    switch (statusKey) {
+      case 'ready':
+        return 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer text-[11px] px-1.5';
+      case 'scheduled':
+        // Light purple with increased transparency matching Scheduled task Start Job (bg-indigo-600)
+        return 'bg-indigo-600/30 text-indigo-900 border border-indigo-400/50 cursor-not-allowed text-[11px] px-1.5';
+      case 'in_progress':
+        return 'bg-blue-500/20 text-blue-900 border border-blue-400/50 cursor-not-allowed text-[10px] px-1';
+      case 'completed':
+        return 'bg-emerald-500/20 text-emerald-900 border border-emerald-400/50 cursor-not-allowed text-[11px] px-1';
+      case 'closed':
+        return 'bg-slate-200/70 text-slate-600 border border-slate-300/80 cursor-not-allowed text-[11px] px-1.5';
+      case 'paused':
+      default:
+        return 'bg-slate-200/60 text-slate-500 border border-slate-300/70 cursor-not-allowed text-[11px] px-1.5';
     }
   };
 
@@ -582,7 +658,10 @@ export const PMDashboard: React.FC<PMDashboardProps> = ({
                         ) : (
                           <div className="divide-y divide-slate-200">
                             {visibleItems.map(({ pm, flags }) => {
-                              const isTriggered = justTriggeredId === pm.id;
+                              const dispatchState =
+                                pmDispatchStateById.get(pm.id) ||
+                                computePMDispatchButtonState(pm, workOrders, colomboNow);
+                              const isRowDispatching = isDispatching && pmToDispatch?.id === pm.id;
 
                               return (
                                 <div
@@ -676,15 +755,17 @@ export const PMDashboard: React.FC<PMDashboardProps> = ({
                                     <div className="w-[117px] shrink-0 flex items-center gap-1.5">
                                       <button
                                         type="button"
-                                        onClick={() => handleTriggerWorkOrder(pm.id)}
-                                        className={`w-[65px] px-1.5 py-0.5 rounded text-[11px] font-semibold shadow-xs transition-colors flex items-center justify-center whitespace-nowrap ${
-                                          isTriggered
-                                            ? 'bg-emerald-700 text-white'
-                                            : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                        }`}
-                                        title="Dispatch Work Order from this schedule immediately"
+                                        disabled={dispatchState.disabled || isRowDispatching}
+                                        onClick={() => openDispatchDialog(pm)}
+                                        className={`w-[65px] py-0.5 rounded font-semibold transition-colors flex items-center justify-center whitespace-nowrap ${getDispatchButtonClasses(dispatchState.statusKey)}`}
+                                        title={dispatchState.tooltip}
+                                        aria-disabled={dispatchState.disabled || isRowDispatching}
                                       >
-                                        {isTriggered ? 'Sent!' : 'Dispatch'}
+                                        {isRowDispatching ? (
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                        ) : (
+                                          dispatchState.label
+                                        )}
                                       </button>
 
                                       <div className="w-5 h-5 shrink-0 flex items-center justify-center">
@@ -938,6 +1019,119 @@ export const PMDashboard: React.FC<PMDashboardProps> = ({
         }}
         amcToEdit={amcToEdit}
       />
+
+      {/* PM Work Order Dispatch Confirmation Modal */}
+      {pmToDispatch && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
+          onClick={closeDispatchDialog}
+        >
+          <form
+            onSubmit={handleConfirmDispatch}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden animate-in zoom-in-95 duration-150"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pm-dispatch-dialog-title"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/80">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                  <CalendarClock className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 id="pm-dispatch-dialog-title" className="text-sm font-bold text-slate-900">
+                    Confirm PM Dispatch
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Cycle: {colomboParts.monthKey} (Asia/Colombo)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isDispatching}
+                onClick={closeDispatchDialog}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors disabled:opacity-50"
+                aria-label="Close dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    PM WO Number
+                  </span>
+                  <span className="font-mono font-bold text-sm text-slate-900">
+                    {pmToDispatch.code}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Equipment Description
+                  </span>
+                  <p className="font-semibold text-slate-800 leading-snug">
+                    {pmToDispatch.title}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {getPMMachineNumbers(pmToDispatch)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="pm-dispatch-date"
+                  className="text-xs font-bold text-slate-700 block"
+                >
+                  Scheduling Date <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  id="pm-dispatch-date"
+                  type="date"
+                  required
+                  disabled={isDispatching}
+                  value={dispatchScheduledDate}
+                  onChange={(e) => {
+                    setDispatchScheduledDate(e.target.value);
+                    setDispatchError(null);
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 disabled:opacity-60"
+                />
+              </div>
+
+              {dispatchError && (
+                <div className="bg-rose-50 border border-rose-200 rounded-lg p-2.5 text-[11px] text-rose-800 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span className="font-medium leading-snug">{dispatchError}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="bg-slate-50 px-5 py-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isDispatching}
+                onClick={closeDispatchDialog}
+                className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg font-semibold text-xs transition-colors disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!dispatchScheduledDate || isDispatching}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-600/40 disabled:cursor-not-allowed text-white rounded-lg font-semibold text-xs shadow-xs flex items-center gap-1.5 transition-colors"
+              >
+                {isDispatching && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isDispatching ? 'Dispatching...' : 'Confirm Dispatch'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Delete PM Schedule Confirmation Modal */}
       {pmToDelete && (

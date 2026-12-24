@@ -414,6 +414,224 @@ export const computePMScheduleMetrics = (
   };
 };
 
+export const COLOMBO_TIMEZONE = 'Asia/Colombo';
+
+export interface ColomboDateParts {
+  y: number;
+  m: number; // 0-indexed (0 = Jan, 11 = Dec)
+  d: number;
+  ymd: string;      // YYYY-MM-DD
+  monthKey: string; // YYYY-MM
+}
+
+/**
+ * Returns the calendar date and month key in the Asia/Colombo timezone.
+ */
+export const getColomboDateParts = (date: Date = new Date()): ColomboDateParts => {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: COLOMBO_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const parts = formatter.formatToParts(date);
+  const yearStr = parts.find(p => p.type === 'year')?.value || '2026';
+  const monthStr = parts.find(p => p.type === 'month')?.value || '01';
+  const dayStr = parts.find(p => p.type === 'day')?.value || '01';
+  return {
+    y: Number(yearStr),
+    m: Number(monthStr) - 1,
+    d: Number(dayStr),
+    ymd: `${yearStr}-${monthStr}-${dayStr}`,
+    monthKey: `${yearStr}-${monthStr}`,
+  };
+};
+
+/**
+ * Resolves a YYYY-MM month key in Asia/Colombo timezone for ISO timestamps or bare YYYY-MM(-DD) strings.
+ */
+export const getColomboMonthKey = (raw?: string | null): string | null => {
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const ymOnly = trimmed.match(/^(\d{4})-(\d{2})$/);
+  if (ymOnly) return `${ymOnly[1]}-${ymOnly[2]}`;
+
+  const ymdBare = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|[ T])/);
+  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  if (ymdBare && !hasTz) {
+    return `${ymdBare[1]}-${ymdBare[2]}`;
+  }
+
+  const dt = new Date(trimmed);
+  if (isNaN(dt.getTime())) return null;
+  return getColomboDateParts(dt).monthKey;
+};
+
+/**
+ * Generates a deterministic, Firestore-safe document ID for a PM master's monthly occurrence.
+ * Guarantees at most one dispatched occurrence per PM master per Asia/Colombo calendar month.
+ */
+export const getPMDispatchOccurrenceId = (pmId: string, monthKey: string): string => {
+  const safePm = String(pmId || 'pm').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 110);
+  const safeMonth = String(monthKey || '0000-00').replace(/[^0-9-]/g, '').slice(0, 7);
+  return `pmwo-${safePm}-${safeMonth}`;
+};
+
+export type PMDispatchStatusKey =
+  | 'ready'
+  | 'scheduled'
+  | 'in_progress'
+  | 'completed'
+  | 'closed'
+  | 'paused';
+
+export interface PMDispatchButtonState {
+  disabled: boolean;
+  label: string;
+  statusKey: PMDispatchStatusKey;
+  tooltip: string;
+  activeWO: WorkOrder | null;
+  currentMonthKey: string;
+  isDispatchedThisMonth: boolean;
+  hasUnresolvedPrevious: boolean;
+}
+
+const mapWOStatusToDispatchDisplay = (wo: WorkOrder | null): { label: string; statusKey: PMDispatchStatusKey } => {
+  if (!wo) return { label: 'Scheduled', statusKey: 'scheduled' };
+  switch (wo.status) {
+    case 'in_progress':
+      return { label: 'In-Progress', statusKey: 'in_progress' };
+    case 'completed':
+      return { label: 'Completed', statusKey: 'completed' };
+    case 'closed':
+      return { label: 'Closed', statusKey: 'closed' };
+    case 'draft':
+    case 'scheduled':
+    case 'on_hold':
+    default:
+      return { label: 'Scheduled', statusKey: 'scheduled' };
+  }
+};
+
+/**
+ * Calculates the PM table Dispatch button's live enabled/disabled state and label strictly from
+ * Firestore-synced records using Asia/Colombo calendar month boundaries.
+ */
+export const computePMDispatchButtonState = (
+  pm: PreventiveMaintenance,
+  workOrders: WorkOrder[],
+  now: Date = new Date()
+): PMDispatchButtonState => {
+  const colomboNow = getColomboDateParts(now);
+  const currentMonthKey = colomboNow.monthKey;
+
+  const getSortStamp = (wo: WorkOrder): string =>
+    wo.dispatchedAt || wo.createdDate || wo.scheduledStartDate || wo.scheduledDueDate || '';
+
+  const linkedWOs = workOrders
+    .filter((wo) => isWorkOrderForPM(wo, pm))
+    .sort((a, b) => {
+      const sa = getSortStamp(a);
+      const sb = getSortStamp(b);
+      if (sb !== sa) return sb.localeCompare(sa);
+      return b.id.localeCompare(a.id);
+    });
+
+  const getWODispatchMonth = (wo: WorkOrder): string | null =>
+    getColomboMonthKey(wo.dispatchedMonth) ||
+    getColomboMonthKey(wo.dispatchedAt) ||
+    getColomboMonthKey(wo.createdDate) ||
+    getColomboMonthKey(wo.scheduledStartDate) ||
+    getColomboMonthKey(wo.scheduledDueDate);
+
+  // 1. Dispatched in the current Asia/Colombo calendar month -> ALWAYS disabled for the entire month
+  const currentMonthWO = linkedWOs.find((wo) => getWODispatchMonth(wo) === currentMonthKey) || null;
+  if (currentMonthWO || pm.lastDispatchedMonth === currentMonthKey) {
+    const activeWO =
+      currentMonthWO ||
+      (pm.activeWorkOrderId ? linkedWOs.find((w) => w.id === pm.activeWorkOrderId) || null : null);
+    const { label, statusKey } = mapWOStatusToDispatchDisplay(activeWO);
+    return {
+      disabled: true,
+      label,
+      statusKey,
+      tooltip: `${label} for ${currentMonthKey} (Asia/Colombo). Dispatch unlocks on the 1st of next month once completed.`,
+      activeWO,
+      currentMonthKey,
+      isDispatchedThisMonth: true,
+      hasUnresolvedPrevious: activeWO ? !isWorkOrderActuallyCompleted(activeWO) : true,
+    };
+  }
+
+  // 2. Prior occurrence still incomplete, overdue, or unresolved (including Incomplete/Aborted close)
+  const unresolvedPriorWO = linkedWOs.find((wo) => !isWorkOrderActuallyCompleted(wo)) || null;
+  if (unresolvedPriorWO) {
+    const { label, statusKey } = mapWOStatusToDispatchDisplay(unresolvedPriorWO);
+    return {
+      disabled: true,
+      label,
+      statusKey,
+      tooltip: `Previous occurrence (${unresolvedPriorWO.code}) is still unresolved (${label}). Complete it before dispatching a new month's occurrence.`,
+      activeWO: unresolvedPriorWO,
+      currentMonthKey,
+      isDispatchedThisMonth: false,
+      hasUnresolvedPrevious: true,
+    };
+  }
+
+  // 3. Paused master schedule
+  if (!pm.active) {
+    return {
+      disabled: true,
+      label: 'Dispatch',
+      statusKey: 'paused',
+      tooltip: 'This PM schedule is paused.',
+      activeWO: linkedWOs[0] || null,
+      currentMonthKey,
+      isDispatchedThisMonth: false,
+      hasUnresolvedPrevious: false,
+    };
+  }
+
+  // 4. All prior occurrences resolved: enable only when a new eligible occurrence is due
+  const metrics = computePMScheduleMetrics(pm, workOrders, colomboNow.ymd);
+  const nextMonthKey = getColomboMonthKey(metrics.nextServiceDate);
+  const isEligibleDue =
+    linkedWOs.length === 0 ||
+    metrics.isDue ||
+    metrics.isOverdue ||
+    Boolean(nextMonthKey && nextMonthKey <= currentMonthKey);
+
+  if (isEligibleDue) {
+    return {
+      disabled: false,
+      label: 'Dispatch',
+      statusKey: 'ready',
+      tooltip: 'Dispatch a new PM Work Order occurrence for this month',
+      activeWO: linkedWOs[0] || null,
+      currentMonthKey,
+      isDispatchedThisMonth: false,
+      hasUnresolvedPrevious: false,
+    };
+  }
+
+  const latestResolved = linkedWOs[0] || null;
+  const { label, statusKey } = mapWOStatusToDispatchDisplay(latestResolved);
+  return {
+    disabled: true,
+    label,
+    statusKey,
+    tooltip: metrics.nextServiceDate
+      ? `Next eligible PM occurrence is due on ${metrics.nextServiceDate}.`
+      : 'No new PM occurrence is due this month.',
+    activeWO: latestResolved,
+    currentMonthKey,
+    isDispatchedThisMonth: false,
+    hasUnresolvedPrevious: false,
+  };
+};
+
 /**
  * Generates sequential Preventive Maintenance schedule code in the form WO/PM01/001
  */
@@ -544,6 +762,8 @@ export interface WorkOrder {
   pmScheduleId?: string;
   requestId?: string;
   offlineCreated?: boolean;
+  dispatchedAt?: string;
+  dispatchedMonth?: string;
 }
 
 export interface Equipment {
@@ -589,6 +809,9 @@ export interface PreventiveMaintenance {
   active: boolean;
   autoGenerateWorkOrder: boolean;
   amcContractId?: string;
+  lastDispatchedMonth?: string;
+  lastDispatchedDate?: string;
+  activeWorkOrderId?: string;
 }
 
 export interface AMCContract {

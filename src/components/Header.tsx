@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { 
   Menu,
+  LayoutDashboard,
   Wrench, 
   Bell, 
   Wifi, 
@@ -61,9 +62,9 @@ export const Header: React.FC<HeaderProps> = ({
   } = useMaintenance();
 
   const [showNotifMenu, setShowNotifMenu] = useState(false);
-  const [showProfileModal, setShowProfileModal] = useState(false);
 
   const tabTitles: Record<string, { label: string; icon: React.ElementType; desc: string }> = {
+    dashboard: { label: 'Dashboard', icon: LayoutDashboard, desc: 'Weekly maintenance schedule & live plant workload overview' },
     workorders: { label: 'Work Order Management', icon: Wrench, desc: 'Track maintenance tasks, scheduled work & real-time technician progress' },
     pm: { label: 'Preventive & AMC Schedules', icon: CalendarClock, desc: 'Routine preventative checklists, annual contracts & interval triggers' },
     requests: { label: 'Maintenance Requests', icon: Inbox, desc: 'Operator notifications, breakdown reports & triage workflows' },
@@ -123,20 +124,6 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Right Side: Quick Action & Controls */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          {/* Offline Simulation Toggle */}
-          <button
-            id="btn-toggle-online-mode"
-            onClick={() => setIsOnline(!isOnline)}
-            title={isOnline ? "Click to simulate Offline Field Mode" : "Click to reconnect to Online Network"}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors ${
-              isOnline 
-                ? 'bg-slate-50 text-emerald-700 border-slate-200 hover:bg-slate-100' 
-                : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-            }`}
-          >
-            {isOnline ? <Wifi className="w-3.5 h-3.5 text-emerald-600" /> : <WifiOff className="w-3.5 h-3.5 text-amber-600" />}
-            <span className="hidden md:inline">{isOnline ? 'Online' : 'Offline'}</span>
-          </button>
 
           {/* Sound Toggle */}
           <button
@@ -231,49 +218,8 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
 
-          {/* Cloud / Role Badge */}
-          <div className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold shadow-xs border ${
-            isCloudConnected
-              ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-              : 'bg-amber-50 border-amber-300 text-amber-800'
-          }`}>
-            <span className={`w-2 h-2 rounded-full ${isCloudConnected ? 'bg-emerald-600' : 'bg-amber-500'}`} />
-            <span>{isCloudConnected ? 'Cloud Live' : 'Connecting...'}</span>
-            <span className={`hidden sm:inline text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
-              isCloudConnected
-                ? 'text-emerald-700 bg-emerald-100'
-                : 'text-amber-700 bg-amber-100'
-            }`}>
-              {currentRole}
-            </span>
-          </div>
-
-          {/* Workspace Cloud Settings Button */}
-          <button
-            onClick={() => setShowProfileModal(true)}
-            className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium shadow-xs transition-colors cursor-pointer"
-            title="Real-Time Firebase Cloud Sync & Workspace Settings"
-          >
-            <div className="w-6 h-6 rounded bg-emerald-500 text-white flex items-center justify-center text-xs font-bold shadow-xs">
-              W
-            </div>
-            <div className="hidden md:flex flex-col text-left leading-none">
-              <span className="font-bold text-white text-[11px] max-w-[120px] truncate">
-                Workspace
-              </span>
-              <span className="text-[10px] text-slate-300 max-w-[140px] truncate">
-                {isCloudConnected ? 'Real-Time Cloud' : 'Syncing Cloud...'}
-              </span>
-            </div>
-          </button>
         </div>
       </div>
-
-      {/* Admin Profile & Privileges Modal */}
-      <UserProfileModal 
-        isOpen={showProfileModal} 
-        onClose={() => setShowProfileModal(false)} 
-      />
     </header>
   );
 };

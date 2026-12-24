@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { 
+  LayoutDashboard,
   Wrench, 
   CalendarClock, 
   Inbox, 
@@ -70,9 +71,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     isCloudConnected
   } = useMaintenance();
 
-  const [showAdminModal, setShowAdminModal] = useState(false);
-
   const navSections: NavSection[] = [
+    {
+      title: 'Overview',
+      items: [
+        { 
+          id: 'dashboard', 
+          label: 'Dashboard', 
+          icon: LayoutDashboard 
+        },
+      ]
+    },
     {
       title: 'Operations',
       items: [
@@ -194,35 +203,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Bottom Sidebar User & Status Footer */}
         <div className="p-3 border-t border-slate-800 bg-slate-900/90 space-y-2">
-          {/* Admin Mode Status Card */}
-          <button
-            type="button"
-            onClick={() => setShowAdminModal(true)}
-            className="w-full p-2.5 rounded-xl bg-slate-800/90 border border-slate-700/80 hover:border-emerald-500/50 transition-all flex items-center gap-2.5 text-left cursor-pointer group"
-            title="Administrator Privileges & Specs"
-          >
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center font-bold text-xs shrink-0 group-hover:bg-emerald-500/30">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-white truncate">
-                  Real-Time Cloud
-                </span>
-                <span className={`text-[9px] px-1.5 py-0.2 rounded border font-semibold ${
-                  isCloudConnected
-                    ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
-                    : 'bg-amber-950 text-amber-400 border-amber-800'
-                }`}>
-                  {isCloudConnected ? 'LIVE' : 'SYNC'}
-                </span>
-              </div>
-              <p className="text-[10px] text-slate-400 truncate">
-                {isCloudConnected ? 'Firebase synced online' : 'Connecting to Firebase...'}
-              </p>
-            </div>
-          </button>
-
           {/* Offline Sync Indicator if items pending */}
           {offlineQueue.length > 0 && (
             <div className="bg-amber-950/80 border border-amber-800/80 text-amber-300 p-2 rounded-lg text-[11px] flex items-center justify-between">
@@ -237,20 +217,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
 
           {/* Quick System Controls Row */}
-          <div className="flex items-center justify-between pt-1 text-slate-400 text-xs">
-            <button
-              onClick={() => setIsOnline(!isOnline)}
-              title={isOnline ? "Simulate Offline Mode" : "Reconnect Online"}
-              className={`flex items-center gap-1.5 px-2 py-1 rounded text-[11px] transition-colors ${
-                isOnline 
-                  ? 'text-emerald-400 hover:bg-slate-800' 
-                  : 'text-amber-400 bg-amber-950/40 hover:bg-amber-950'
-              }`}
-            >
-              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              <span>{isOnline ? 'Online' : 'Offline'}</span>
-            </button>
-
+          <div className="flex items-center justify-end pt-1 text-slate-400 text-xs">
             <button
               onClick={() => setSoundEnabled(!soundEnabled)}
               title={soundEnabled ? "Mute audio alerts" : "Enable audio alerts"}
@@ -261,11 +228,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
       </aside>
-
-      <UserProfileModal 
-        isOpen={showAdminModal} 
-        onClose={() => setShowAdminModal(false)} 
-      />
     </>
   );
 };

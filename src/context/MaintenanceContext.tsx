@@ -6,7 +6,8 @@ import {
   updateDoc,
   deleteDoc,
   onSnapshot,
-  writeBatch
+  writeBatch,
+  runTransaction
 } from 'firebase/firestore';
 import {
   type User
@@ -40,6 +41,8 @@ import {
   PMFrequency,
   generateNextPMScheduleCode,
   getLocalTodayYMD,
+  getColomboDateParts,
+  getPMDispatchOccurrenceId,
   parseYMDDate,
   calculateNextPMDate,
   isWorkOrderForPM,
@@ -127,6 +130,7 @@ interface MaintenanceContextType {
   updatePMSchedule: (id: string, updates: Partial<PreventiveMaintenance>) => void;
   deletePMSchedule: (id: string) => void;
   triggerPMWorkOrder: (pmId: string) => WorkOrder | null;
+  dispatchPMWorkOrder: (pmId: string, scheduledDate: string) => Promise<WorkOrder>;
   createAMCContract: (data: Partial<AMCContract>) => AMCContract;
   updateAMCContract: (id: string, updates: Partial<AMCContract>) => void;
   recordAMCVisit: (amcId: string) => void;
@@ -1301,8 +1305,8 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     const newWO = createWorkOrder({
       code: newWOCode,
-      title: `[PM] ${pm.title}`,
-      description: `Preventive Maintenance Routine generated for ${targetEqNames}. Frequency: ${pm.frequency}.\n${pm.description || ''}`,
+      title: pm.title,
+      description: pm.description || '',
       equipmentId: targetEqId,
       equipmentName: targetEqNames,
       equipmentLocation: 'Facility Zone',
@@ -1320,6 +1324,151 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     // Do NOT overwrite lastTriggerDate or advance nextDueDate until actual completion
     return newWO;
+  };
+
+  const dispatchPMWorkOrder = async (pmId: string, scheduledDate: string): Promise<WorkOrder> => {
+    const parsedSched = parseYMDDate(scheduledDate);
+    if (!parsedSched) {
+      throw new Error('Please select a valid scheduling date before dispatching.');
+    }
+    if (!canWriteCloud) {
+      throw new Error('You are currently offline. Reconnect to the cloud database before dispatching.');
+    }
+
+    const pm = pmSchedules.find(p => p.id === pmId);
+    if (!pm) {
+      throw new Error('PM schedule not found.');
+    }
+
+    const colomboNow = getColomboDateParts(new Date());
+    const monthKey = colomboNow.monthKey;
+    const nowIso = new Date().toISOString();
+    const safePmId = sanitizeDocId(pm.id);
+    const occWoId = getPMDispatchOccurrenceId(pm.id, monthKey);
+
+    // Pre-flight check for legacy unresolved occurrences linked only by pmScheduleId/code
+    const unresolvedLocal = workOrders.find(
+      wo => isWorkOrderForPM(wo, pm) && !isWorkOrderActuallyCompleted(wo)
+    );
+    if (unresolvedLocal) {
+      const label = unresolvedLocal.status === 'in_progress'
+        ? 'In-Progress'
+        : unresolvedLocal.status === 'closed'
+        ? 'Closed (Unresolved)'
+        : 'Scheduled';
+      throw new Error(`Cannot dispatch: previous occurrence (${unresolvedLocal.code}) is still ${label}. Complete it first.`);
+    }
+
+    let createdWO: WorkOrder | null = null;
+    let updatedPM: PreventiveMaintenance | null = null;
+
+    await runTransaction(db, async (tx) => {
+      const pmRef = doc(db, 'pmSchedules', safePmId);
+      const occRef = doc(db, 'workOrders', occWoId);
+      const [pmSnap, occSnap] = await Promise.all([tx.get(pmRef), tx.get(occRef)]);
+
+      if (!pmSnap.exists()) {
+        throw new Error('This PM schedule no longer exists in Firestore.');
+      }
+
+      const pmData = pmSnap.data() as PreventiveMaintenance;
+      if (occSnap.exists() || pmData.lastDispatchedMonth === monthKey) {
+        throw new Error(`Already dispatched for ${monthKey} (Asia/Colombo). Wait until next month to dispatch again.`);
+      }
+
+      if (pmData.activeWorkOrderId) {
+        const priorRef = doc(db, 'workOrders', sanitizeDocId(pmData.activeWorkOrderId));
+        const priorSnap = await tx.get(priorRef);
+        if (priorSnap.exists()) {
+          const priorWO = priorSnap.data() as WorkOrder;
+          if (!isWorkOrderActuallyCompleted(priorWO)) {
+            throw new Error(`Previous occurrence (${priorWO.code}) is still unresolved (${priorWO.status.replace('_', ' ')}).`);
+          }
+        }
+      }
+
+      const dObj = new Date(parsedSched.y, parsedSched.m, parsedSched.d);
+      const startOfYear = new Date(dObj.getFullYear(), 0, 1);
+      const weekNum = Math.max(
+        1,
+        Math.min(53, Math.ceil((((dObj.getTime() - startOfYear.getTime()) / 86400000) + startOfYear.getDay() + 1) / 7))
+      );
+      const weekTag = `W${String(weekNum).padStart(2, '0')}`;
+      const newWOCode = formatPMWorkOrderNumber(pmData.code, weekTag);
+
+      const targetEqNames = (pmData.equipmentNames && pmData.equipmentNames.length > 0)
+        ? pmData.equipmentNames.join(', ')
+        : (pmData.equipmentName || 'Asset');
+      const targetEqId = (pmData.equipmentIds && pmData.equipmentIds.length > 0)
+        ? pmData.equipmentIds[0]
+        : (pmData.equipmentId || '');
+
+      const checklistItems = (pmData.checklistTemplate || []).map((step, idx) => ({
+        id: `ck-pm-${Date.now()}-${idx}`,
+        title: step,
+        completed: false,
+      }));
+
+      const woRecord: WorkOrder = {
+        id: occWoId,
+        code: newWOCode,
+        title: pmData.title,
+        description: pmData.description || '',
+        equipmentId: targetEqId,
+        equipmentName: targetEqNames,
+        equipmentLocation: 'Facility Zone',
+        priority: 'medium',
+        type: 'preventive',
+        status: 'scheduled',
+        assignedTechnicianIds: pmData.assignedTechnicianId ? [pmData.assignedTechnicianId] : [],
+        assignedTechnicianNames: [pmData.assignedTechnicianName || 'Lead Tech'],
+        createdDate: nowIso,
+        scheduledStartDate: parsedSched.str,
+        scheduledDueDate: parsedSched.str,
+        estimatedHours: pmData.estimatedDurationHours || 2,
+        actualHours: 0,
+        hourlyRate: 0,
+        checklist: checklistItems,
+        partsUsed: [],
+        laborCost: 0,
+        partsCost: 0,
+        totalCost: 0,
+        pmScheduleId: pm.id,
+        dispatchedAt: nowIso,
+        dispatchedMonth: monthKey,
+        ...(pmData.amcContractId ? { amcContractId: pmData.amcContractId } : {}),
+      };
+
+      const nextPMData: PreventiveMaintenance = {
+        ...pmData,
+        id: safePmId,
+        lastDispatchedMonth: monthKey,
+        lastDispatchedDate: colomboNow.ymd,
+        activeWorkOrderId: occWoId,
+      };
+
+      tx.set(occRef, sanitizeDocForFirestore('workOrders', woRecord));
+      tx.set(pmRef, sanitizeDocForFirestore('pmSchedules', nextPMData));
+      createdWO = woRecord;
+      updatedPM = nextPMData;
+    });
+
+    if (!createdWO || !updatedPM) {
+      throw new Error('Dispatch transaction did not complete. Please try again.');
+    }
+
+    const finalWO: WorkOrder = createdWO;
+    const finalPM: PreventiveMaintenance = updatedPM;
+    setWorkOrders(prev => [finalWO, ...prev.filter(w => w.id !== finalWO.id)]);
+    setPmSchedules(prev => prev.map(p => (p.id === finalPM.id ? finalPM : p)));
+    addNotification(
+      `PM Work Order Dispatched (${finalWO.code})`,
+      `${finalWO.title} scheduled for ${parsedSched.str}.`,
+      'info',
+      'workorders',
+      finalWO.id
+    );
+    return finalWO;
   };
 
   const createAMCContract = (data: Partial<AMCContract>): AMCContract => {
@@ -1834,6 +1983,7 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
         updatePMSchedule,
         deletePMSchedule,
         triggerPMWorkOrder,
+        dispatchPMWorkOrder,
         createAMCContract,
         updateAMCContract,
         recordAMCVisit,

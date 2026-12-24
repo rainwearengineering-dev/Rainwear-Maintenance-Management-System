@@ -107,7 +107,7 @@ service cloud.firestore {
           'actualCompletedDate', 'closedDate', 'estimatedHours', 'actualHours', 'hourlyRate',
           'checklist', 'partsUsed', 'laborCost', 'partsCost', 'totalCost', 'failureCause',
           'resolutionNotes', 'signedBy', 'signedAt', 'amcContractId', 'pmScheduleId',
-          'requestId', 'offlineCreated'
+          'requestId', 'offlineCreated', 'dispatchedAt', 'dispatchedMonth'
         ])
         && isValidId(data.id)
         && data.code is string && data.code.size() >= 1 && data.code.size() <= 64
@@ -142,7 +142,9 @@ service cloud.firestore {
         && isOptionalString(data, 'amcContractId', 128)
         && isOptionalString(data, 'pmScheduleId', 128)
         && isOptionalString(data, 'requestId', 128)
-        && isOptionalBool(data, 'offlineCreated');
+        && isOptionalBool(data, 'offlineCreated')
+        && isOptionalString(data, 'dispatchedAt', 40)
+        && isOptionalString(data, 'dispatchedMonth', 10);
     }
 
     function isValidEquipment(data) {
@@ -180,7 +182,8 @@ service cloud.firestore {
           'id', 'code', 'title', 'description', 'equipmentId', 'equipmentName',
           'equipmentIds', 'equipmentNames', 'frequency', 'meterIntervalHours', 'currentMeterReading',
           'lastTriggerDate', 'nextDueDate', 'assignedTechnicianId', 'assignedTechnicianName',
-          'estimatedDurationHours', 'checklistTemplate', 'active', 'autoGenerateWorkOrder', 'amcContractId'
+          'estimatedDurationHours', 'checklistTemplate', 'active', 'autoGenerateWorkOrder', 'amcContractId',
+          'lastDispatchedMonth', 'lastDispatchedDate', 'activeWorkOrderId'
         ])
         && isValidId(data.id)
         && data.code is string && data.code.size() >= 1 && data.code.size() <= 64
@@ -201,7 +204,10 @@ service cloud.firestore {
         && isOptionalList(data, 'checklistTemplate', 50)
         && isOptionalBool(data, 'active')
         && isOptionalBool(data, 'autoGenerateWorkOrder')
-        && isOptionalString(data, 'amcContractId', 128);
+        && isOptionalString(data, 'amcContractId', 128)
+        && isOptionalString(data, 'lastDispatchedMonth', 10)
+        && isOptionalString(data, 'lastDispatchedDate', 40)
+        && isOptionalString(data, 'activeWorkOrderId', 128);
     }
 
     function isValidAMCContract(data) {
